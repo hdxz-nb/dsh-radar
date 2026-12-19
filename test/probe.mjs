@@ -41,6 +41,27 @@ assert.equal(value.recommendations.length, 3)
 assert.ok(existsSync(value.cardPath))
 assert.match(readFileSync(value.cardPath, 'utf8'), /^<svg /)
 
+const frontendDir = new URL('./fixtures/frontend/', import.meta.url).pathname
+const frontendResult = command.handler({
+  agent: { session: {} },
+  rawInput: frontendDir,
+  attachments: [],
+  signal: new AbortController().signal
+})
+assert.equal(frontendResult.kind, 'success')
+assert.match(frontendResult.text, /frontend/)
+assert.match(frontendResult.text, /DeepSeek Design/)
+
+const previousProfile = process.env.DSH_PROFILE_DIR
+process.env.DSH_PROFILE_DIR = new URL('./fixtures/profile/', import.meta.url).pathname
+const deduped = await tool.execute({ limit: 10, includeExperimental: false }, {
+  agent: { session: {} },
+  signal: new AbortController().signal
+})
+assert.doesNotMatch(deduped.markdown, /dsh-context/)
+if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR
+else process.env.DSH_PROFILE_DIR = previousProfile
+
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
 console.log('probe ok: stack=' + value.stack.join(',') + ' card=' + value.cardPath)

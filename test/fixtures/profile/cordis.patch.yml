@@ -1,0 +1,3 @@
+- insert:
+    - id: installed-context
+      name: 'dsh-context'
