@@ -9,7 +9,7 @@
 Requires DSH `^0.3.0-rc.3`.
 
 ```bash
-dsh plugin add github:OWNER/dsh-radar
+dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
 Or download a release tarball and run `dsh plugin add ./dsh-radar-0.1.0.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.

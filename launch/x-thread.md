@@ -4,4 +4,4 @@
 
 3/ Try: /radar in any session, or call radar_recommend. Card lands in ~/Downloads/dsh-radar/.
 
-Repo: https://github.com/OWNER/dsh-radar
+Repo: https://github.com/hdxz-nb/dsh-radar

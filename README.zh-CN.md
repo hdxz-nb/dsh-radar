@@ -9,7 +9,7 @@
 需要 DSH `^0.3.0-rc.3`。
 
 ```bash
-dsh plugin add github:OWNER/dsh-radar
+dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
 也可以下载 release 压缩包后用 `dsh plugin add ./dsh-radar-0.1.0.tgz` 安装。本插件没有构建脚本，不需要 `allowBuilds`。

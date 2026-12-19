@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 
-const REPO_URL = 'https://github.com/OWNER/dsh-radar'
+const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
 const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))
 const DEFAULT_LIMIT = 5
 const MAX_LIMIT = 10

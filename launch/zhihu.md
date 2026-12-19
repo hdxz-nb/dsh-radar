@@ -7,5 +7,5 @@
 2. 目录里每条都标注来源是 GitHub API 已核验还是 dsh.so 仅收录，后者评分更低。
 3. 已安装插件会自动去重，不会反复推荐你已经装过的东西。
 
-仓库：https://github.com/OWNER/dsh-radar
+仓库：https://github.com/hdxz-nb/dsh-radar
 用法：会话里输入 /radar，或让智能体调用 radar_recommend。

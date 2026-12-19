@@ -11,7 +11,7 @@ DSH 的插件太多了，dsh.so 收录几万个，awesome 列表几万星，但�
 - 已装插件会自动去重；
 - 纯本地、确定性打分，不调模型。
 
-仓库： https://github.com/OWNER/dsh-radar
-安装： dsh plugin add github:OWNER/dsh-radar
+仓库： https://github.com/hdxz-nb/dsh-radar
+安装： dsh plugin add github:hdxz-nb/dsh-radar
 
 欢迎提 PR 补充你认可的插件，也欢迎晒出你的雷达卡片。
