@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "插件雷达",
+    "description": "扫描当前工作区技术栈，推荐 5 个经过核验的 DSH 插件并给出理由。在会话里输入 /radar，或让智能体调用 radar_recommend。可生成分享卡片，保存在 ~/Downloads/dsh-radar。纯本地运行：不上传数据、不读取密钥、不自动安装插件。"
+  }
+}

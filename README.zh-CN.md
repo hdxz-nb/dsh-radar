@@ -1,0 +1,52 @@
+# dsh-radar · 插件雷达
+
+**几万个 DSH 插件里，按你的项目告诉你现在该装哪 5 个。**
+
+`dsh-radar` 扫描当前工作区的技术栈，推荐经过核验的 DeepSeek Harness 插件，每个都附一句推荐理由，并生成一张可分享的 SVG 卡片。它不自动安装任何东西，也不联网上传数据。
+
+## 安装
+
+需要 DSH `^0.3.0-rc.3`。
+
+```bash
+dsh plugin add github:OWNER/dsh-radar
+```
+
+也可以下载 release 压缩包后用 `dsh plugin add ./dsh-radar-0.1.0.tgz` 安装。本插件没有构建脚本，不需要 `allowBuilds`。
+
+## 使用
+
+在任意会话中输入：
+
+```text
+/radar
+```
+
+或者让智能体调用 `radar_recommend`（可选参数 `limit` 1–10、`includeExperimental`）。两种方式都会返回 Markdown 表格，并把分享卡写到：
+
+```text
+~/Downloads/dsh-radar/radar-card-<时间戳>.svg
+```
+
+卡片包含识别出的技术栈、5 个推荐及理由、本仓库地址。发图时带上 `#DSHRadar` 就行——传播回路就是这么简单。
+
+## 识别依据
+
+`package.json`、锁文件、`tsconfig.json`、Python/Go/Rust/Java 清单、Docker 与 CI 文件、常见源码后缀，以及 `AGENTS.md`、`CLAUDE.md`、`README.md` 的前若干字节。全部是本地有界读取。
+
+## 目录收录原则
+
+- [`catalog.json`](catalog.json) 每条都人工整理：来源 URL、分类、技术栈标签、风险说明。
+- `source` 字段区分「GitHub API 已核验」和「dsh.so 仅收录」；后者评分更低。
+- 已安装插件会在本地读取 profile patch 后去重。
+- 不联网、不遥测、不读密钥、不自动安装。安装插件前请自己看一眼源码。
+
+## 贡献插件
+
+向 `catalog.json` 提 PR，包含：id、名称、仓库地址、技术栈标签、分类、一句推荐理由、来源标签、大致 stars、安装命令、风险说明。不要收录「读取密钥但没有明确必要理由」的插件。
+
+## 为什么做它
+
+DSH 生态真正的瓶颈是发现：dsh.so 收录几万个插件，awesome 列表几万星，但绝大多数新插件根本没人看到。Radar 是一个很小、确定性、按项目出发的答案——不调模型、不做排名服务、不依赖市场 API。
+
+MIT 协议。

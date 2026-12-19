@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Radar",
+    "description": "Scans the current workspace stack and recommends five verified DSH plugins with reasons. Type /radar in a session, or let the agent call radar_recommend. Generates a shareable SVG card under ~/Downloads/dsh-radar. Local only: no telemetry, no credentials, no automatic install."
+  }
+}
