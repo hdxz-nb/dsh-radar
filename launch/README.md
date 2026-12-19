@@ -1,6 +1,6 @@
 # Launch kit
 
-Drafts for the first week. Do not publish any of them until the repository URL in README.md and index.js has been replaced with the real owner.
+Drafts for the first week. Repository URL is https://github.com/hdxz-nb/dsh-radar; drafts are ready to review before publishing.
 
 - `dsh-so.md` — marketplace listing text (Chinese)
 - `v2ex.md` — V2EX / Juejin community post

@@ -8,7 +8,7 @@
 
 ## 2. dsh.so
 - URL: https://www.dsh.so/zh/submit/
-- Paste `github.com/<OWNER>/dsh-radar`, choose entry type: DSH plugin (installable via `dsh plugin add`).
+- Paste `github.com/hdxz-nb/dsh-radar`, choose entry type: DSH plugin (installable via `dsh plugin add`).
 - Run checker; if it reports warnings, fix before clicking 提交到 dsh.so.
 - After acceptance, post a compatibility report using the site template in official Discussions so the plugin can move from Declared to Verified.
 
