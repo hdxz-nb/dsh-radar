@@ -1,14 +1,15 @@
-# dsh-radar 插件雷达
+# dsh-radar
 
-一句话：扫描当前项目技术栈，从几万个 DSH 插件里挑出你现在最该装的 5 个，并生成一张可分享的 SVG 卡片。
+扫描当前项目的技术栈，从收录的 DSH 插件中挑出 5 个，并生成一张可分享的 SVG 卡片。
 
-功能：
-- /radar 命令或 radar_recommend 工具
-- 只读扫描 package.json、锁文件、AGENTS.md、README 等，有界读取
-- 内置 36 条人工整理目录，区分「GitHub API 已核验」和「dsh.so 仅收录」
-- 已安装插件自动去重
-- 分享卡保存到 ~/Downloads/dsh-radar/
+使用方式：在会话里输入 `/radar`，或让智能体调用 `radar_recommend`。
 
-隐私：不联网、不遥测、不读密钥、不自动安装任何插件。
+实现说明：
+- 读取 `package.json`、锁文件、`AGENTS.md`、`README.md` 及常见源码后缀识别技术栈，单次读取有字节上限
+- 目录收录 36 条插件，每条标注来源：GitHub 仓库已核验，或 dsh.so 收录
+- 已安装的插件在推荐时自动跳过
+- 分享卡写入 `~/Downloads/dsh-radar/`
 
-兼容：DSH ^0.3.0-rc.3。
+插件不发起网络请求，不读取密钥，不自动安装任何东西。兼容 DSH `^0.3.0-rc.3`。
+
+仓库：https://github.com/hdxz-nb/dsh-radar
