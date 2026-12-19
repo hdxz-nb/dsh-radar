@@ -6,6 +6,7 @@ const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
 const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))
 const DEFAULT_LIMIT = 5
 const MAX_LIMIT = 10
+const MAX_DEPTH = 2
 
 export const inject = ['commands', 'tools', 'workingDirectory']
 
@@ -27,6 +28,42 @@ function boundedEntries(root) {
   }
 }
 
+function collectExtensions(root, maxDepth) {
+  const counts = {}
+  const visited = new Set()
+  const walk = (dir, depth) => {
+    if (depth > maxDepth || visited.has(dir)) return
+    visited.add(dir)
+    for (const entry of boundedEntries(dir)) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+      if (entry.isDirectory()) {
+        if (depth < maxDepth) walk(join(dir, entry.name), depth + 1)
+      } else if (entry.isFile()) {
+        const match = /\.([a-z0-9]+)$/i.exec(entry.name)
+        if (match) {
+          const key = match[1].toLowerCase()
+          counts[key] = (counts[key] || 0) + 1
+        }
+      }
+    }
+  }
+  walk(root, 0)
+  return counts
+}
+
+function parseDependencies(text) {
+  try {
+    const pkg = JSON.parse(text)
+    return new Set([
+      ...Object.keys(pkg.dependencies || {}),
+      ...Object.keys(pkg.devDependencies || {}),
+      ...Object.keys(pkg.peerDependencies || {})
+    ].map(name => name.toLowerCase()))
+  } catch {
+    return new Set()
+  }
+}
+
 function detectStack(root) {
   const tags = []
   const add = tag => { if (!tags.includes(tag)) tags.push(tag) }
@@ -34,10 +71,12 @@ function detectStack(root) {
   const names = new Set(entries.map(entry => entry.name.toLowerCase()))
   const has = name => names.has(name)
 
-  const packageJson = safeText(join(root, 'package.json'), 200000).toLowerCase()
+  const packageText = safeText(join(root, 'package.json'), 200000)
+  const deps = parseDependencies(packageText)
   if (has('package.json')) add('node')
   if (has('pnpm-lock.yaml') || has('package-lock.json') || has('yarn.lock')) add('node')
-  if (has('tsconfig.json')) add('typescript')
+  if (has('pnpm-workspace.yaml')) add('monorepo')
+  if (has('tsconfig.json') || deps.has('typescript')) add('typescript')
   if (has('pyproject.toml') || has('requirements.txt') || has('pipfile') || has('setup.py')) add('python')
   if (has('go.mod')) add('go')
   if (has('cargo.toml')) add('rust')
@@ -46,19 +85,13 @@ function detectStack(root) {
   if (has('.env.example')) add('security')
   if (platform() === 'win32') add('windows')
 
-  const extensions = {}
-  for (const entry of entries) {
-    if (!entry.isFile()) continue
-    const match = /\.([a-z0-9]+)$/i.exec(entry.name)
-    if (!match) continue
-    const key = match[1].toLowerCase()
-    extensions[key] = (extensions[key] || 0) + 1
-  }
-  if ((extensions.tsx || 0) + (extensions.jsx || 0) + (extensions.vue || 0) + (extensions.svelte || 0) > 0) add('frontend')
-  if ((extensions.py || 0) > 2) add('python')
-  if ((extensions.go || 0) > 2) add('go')
-  if ((extensions.rs || 0) > 2) add('rust')
-  if ((extensions.ipynb || 0) > 0) add('data')
+  const extensions = collectExtensions(root, MAX_DEPTH)
+  const count = (...keys) => keys.reduce((sum, key) => sum + (extensions[key] || 0), 0)
+  if (count('tsx', 'jsx', 'vue', 'svelte') > 0) add('frontend')
+  if (count('py') > 2) add('python')
+  if (count('go') > 2) add('go')
+  if (count('rs') > 2) add('rust')
+  if (count('ipynb') > 0) add('data')
 
   const guide = (
     safeText(join(root, 'AGENTS.md'), 20000) + ' ' +
@@ -71,9 +104,10 @@ function detectStack(root) {
   if (/docker|kubernetes|ci\/cd/.test(guide)) add('devops')
   if (/agent|subagent|workflow/.test(guide)) add('agent')
 
-  if (/\b(next|react|vue|svelte|vite|tailwind)\b/.test(packageJson)) add('frontend')
-  if (/\b(express|fastify|nestjs)\b/.test(packageJson)) add('node')
-  if (/\b(torch|tensorflow|transformers|pandas)\b/.test(packageJson)) add('data')
+  const frameworkTags = ['next', 'react', 'vue', 'svelte', 'vite', 'tailwind', 'express', 'fastify', 'nestjs', 'torch', 'tensorflow', 'transformers', 'pandas', 'fastapi', 'django', 'langchain', 'typescript']
+  for (const dep of deps) {
+    if (frameworkTags.includes(dep)) add(dep === 'next' ? 'frontend' : dep)
+  }
   return tags.length ? tags : ['general']
 }
 
@@ -98,7 +132,7 @@ function score(item, tags, installed) {
   if (item.verified) value += 1
   if (item.risk === 'unknown') value -= 2
   const repoName = String(item.repo || '').split('/').pop().toLowerCase()
-  if (installed.has(String(item.id || '').toLowerCase()) || installed.has(repoName)) value -= 100
+  if (installed.has(String(item.id || '').toLowerCase()) || installed.has(repoName) || installed.has(String(item.name || '').toLowerCase())) value -= 100
   return value
 }
 
@@ -113,20 +147,26 @@ function recommend(root, limit, includeExperimental) {
   return { tags, items: ranked.slice(0, count).map(entry => entry.item) }
 }
 
-function renderMarkdown(tags, items) {
-  const lines = [
-    '# DSH Radar',
-    '',
-    'Detected stack: ' + tags.join(', '),
-    '',
-    '| # | Plugin | Why it fits | Source | Install |',
-    '|---|---|---|---|---|'
-  ]
-  items.forEach((item, index) => {
-    lines.push('| ' + (index + 1) + ' | [' + item.name + '](' + item.repo + ') | ' + item.why + ' | ' + item.source + ' (about ' + item.stars + ') | ' + item.install + ' |')
-  })
-  lines.push('', 'No automatic install. Review the source before adding a plugin.', '', 'Generated by dsh-radar: ' + REPO_URL)
-  return lines.join('\n')
+function resolveLanguage(language) {
+  if (language === 'zh' || language === 'en') return language
+  const env = (process.env.LANG || process.env.LC_ALL || '').toLowerCase()
+  return env.includes('zh') ? 'zh' : 'en'
+}
+
+function reasonFor(item, language) {
+  return language === 'en' ? (item.whyEn || item.why) : item.why
+}
+
+function installFor(item, language) {
+  return language === 'en' ? (item.installEn || item.install) : item.install
+}
+
+function sourceFor(item, language) {
+  return language === 'en' ? (item.sourceEn || item.source) : item.source
+}
+
+function escapeCell(value) {
+  return String(value == null ? '' : value).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
 }
 
 function escapeXml(value) {
@@ -137,19 +177,64 @@ function escapeXml(value) {
     .replace(/"/g, '&quot;')
 }
 
-function renderSvg(tags, items) {
+function label(language, zh, en) {
+  return language === 'en' ? en : zh
+}
+
+function renderMarkdown(tags, items, language, compact) {
+  if (compact) {
+    const lines = [label(language, '栈', 'Stack') + ': ' + tags.join(', '), '']
+    items.forEach((item, index) => {
+      lines.push((index + 1) + '. ' + item.name + ' — ' + reasonFor(item, language))
+    })
+    lines.push('', 'Repo: ' + REPO_URL)
+    return lines.join('\n')
+  }
+  const lines = [
+    '# DSH Radar',
+    '',
+    label(language, '识别的技术栈', 'Detected stack') + ': ' + tags.join(', '),
+    '',
+    '| # | ' + label(language, '插件', 'Plugin') + ' | ' + label(language, '推荐理由', 'Why it fits') + ' | ' + label(language, '来源', 'Source') + ' | ' + label(language, '安装', 'Install') + ' |',
+    '|---|---|---|---|---|'
+  ]
+  items.forEach((item, index) => {
+    const source = escapeCell(sourceFor(item, language)) + ' (' + label(language, '约', 'about') + ' ' + item.stars + ')'
+    lines.push('| ' + (index + 1) + ' | [' + escapeCell(item.name) + '](' + item.repo + ') | ' + escapeCell(reasonFor(item, language)) + ' | ' + source + ' | ' + escapeCell(installFor(item, language)) + ' |')
+  })
+  lines.push('', label(language, '不会自动安装。安装前请查看插件源码。', 'No automatic install. Review the source before adding a plugin.'), '', 'Generated by dsh-radar: ' + REPO_URL)
+  return lines.join('\n')
+}
+
+function renderText(tags, items, language) {
+  const lines = [label(language, '技术栈', 'Stack') + ': ' + tags.join(', '), '']
+  items.forEach((item, index) => {
+    lines.push((index + 1) + '. ' + item.name)
+    lines.push('   ' + reasonFor(item, language))
+    lines.push('   ' + item.repo)
+    lines.push('   ' + installFor(item, language))
+    lines.push('')
+  })
+  lines.push(REPO_URL)
+  return lines.join('\n')
+}
+
+function renderSvg(tags, items, language) {
   const lines = []
-  lines.push('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">')
+  lines.push('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-label="DSH Radar recommendations">')
+  lines.push('<title>DSH Radar</title>')
+  lines.push('<desc>' + escapeXml(label(language, '技术栈', 'Stack') + ': ' + tags.join(', ')) + '</desc>')
   lines.push('<rect width="640" height="360" rx="18" fill="#101827"/>')
   lines.push('<text x="36" y="52" fill="#e8f0ff" font-family="sans-serif" font-size="24" font-weight="700">DSH RADAR</text>')
-  lines.push('<text x="36" y="80" fill="#8fb6ff" font-family="sans-serif" font-size="13">Stack: ' + escapeXml(tags.join(' / ')) + '</text>')
+  lines.push('<text x="36" y="80" fill="#8fb6ff" font-family="sans-serif" font-size="13">' + escapeXml(label(language, '技术栈', 'Stack') + ': ' + tags.join(' / ')) + '</text>')
   items.forEach((item, index) => {
     const y = 116 + index * 42
     lines.push('<circle cx="48" cy="' + (y - 4) + '" r="13" fill="#1d3358"/>')
     lines.push('<text x="48" y="' + y + '" fill="#3ddc97" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">' + (index + 1) + '</text>')
     lines.push('<text x="72" y="' + y + '" fill="#e8f0ff" font-family="sans-serif" font-size="15" font-weight="600">' + escapeXml(item.name) + '</text>')
-    const why = String(item.why).length > 46 ? String(item.why).slice(0, 45) + '...' : item.why
-    lines.push('<text x="72" y="' + (y + 16) + '" fill="#9ab0cc" font-family="sans-serif" font-size="11">' + escapeXml(why) + '</text>')
+    const why = reasonFor(item, language)
+    const short = why.length > 46 ? why.slice(0, 45) + '...' : why
+    lines.push('<text x="72" y="' + (y + 16) + '" fill="#9ab0cc" font-family="sans-serif" font-size="11">' + escapeXml(short) + '</text>')
   })
   lines.push('<path d="M36 326h568" stroke="#2b3b57" stroke-width="1"/>')
   lines.push('<text x="36" y="348" fill="#6f88aa" font-family="sans-serif" font-size="11">' + escapeXml(REPO_URL) + '</text>')
@@ -157,46 +242,62 @@ function renderSvg(tags, items) {
   return lines.join('\n')
 }
 
-function writeCard(tags, items) {
-  const dir = join(homedir(), 'Downloads', 'dsh-radar')
-  mkdirSync(dir, { recursive: true })
-  const file = join(dir, 'radar-card-' + Date.now() + '.svg')
-  writeFileSync(file, renderSvg(tags, items), 'utf8')
-  return file
+function writeCard(tags, items, language, write) {
+  if (write === false) return ''
+  try {
+    const dir = join(homedir(), 'Downloads', 'dsh-radar')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, 'radar-card-' + Date.now() + '.svg')
+    writeFileSync(file, renderSvg(tags, items, language), 'utf8')
+    return file
+  } catch {
+    return null
+  }
 }
 
 export function apply(ctx) {
   ctx.effect(() => {
     const wd = ctx.workingDirectory
 
-    const build = (agent, rawInput, limit, includeExperimental) => {
+    const build = (agent, rawInput, options) => {
+      const opts = options || {}
       let root = agent && agent.session && wd ? wd.get(agent.session) : process.cwd()
       const input = String(rawInput || '').trim()
       if (input.startsWith('/') && existsSync(input)) root = input
-      const result = recommend(root, limit, includeExperimental)
-      const markdown = renderMarkdown(result.tags, result.items)
-      const cardPath = writeCard(result.tags, result.items)
+      const language = resolveLanguage(opts.language)
+      const result = recommend(root, opts.limit, opts.includeExperimental)
+      const markdown = renderMarkdown(result.tags, result.items, language, Boolean(opts.compact))
+      const cardPath = writeCard(result.tags, result.items, language, opts.card)
       return {
         stack: result.tags,
         markdown,
+        text: renderText(result.tags, result.items, language),
         cardPath,
+        language,
         recommendations: result.items.map(item => ({
           name: item.name,
           repo: item.repo,
-          why: item.why,
-          install: item.install,
-          source: item.source
+          why: reasonFor(item, language),
+          install: installFor(item, language),
+          source: sourceFor(item, language)
         }))
       }
     }
 
     const offCommand = ctx.commands.register({
       name: 'radar',
-      description: 'Recommend five verified DSH plugins for this project and write a shareable SVG card.',
-      input: { hint: 'Optional absolute workspace path' },
+      description: '按项目技术栈推荐 DSH 插件并生成分享卡片。',
+      input: { hint: '可选：绝对工作区路径；--lang zh|en；--compact；--no-card' },
       handler(invocation) {
         try {
-          const value = build(invocation.agent, invocation.rawInput, DEFAULT_LIMIT, false)
+          const raw = String(invocation.rawInput || '')
+          const opts = {}
+          const path = raw.replace(/--\S+/g, '').trim()
+          if (/--lang\s+en/i.test(raw)) opts.language = 'en'
+          if (/--lang\s+zh/i.test(raw)) opts.language = 'zh'
+          if (/--compact/i.test(raw)) opts.compact = true
+          if (/--no-card/i.test(raw)) opts.card = false
+          const value = build(invocation.agent, path, opts)
           return { kind: 'success', text: value.markdown }
         } catch (error) {
           return { kind: 'error', text: 'radar: ' + (error && error.message ? error.message : String(error)) }
@@ -206,12 +307,15 @@ export function apply(ctx) {
 
     const offTool = ctx.tools.register({
       name: 'radar_recommend',
-      description: 'Scan the current workspace stack and recommend verified DSH plugins with reasons. Returns markdown and a local SVG card path. Does not install anything.',
+      description: 'Scan the current workspace stack and recommend verified DSH plugins. Returns markdown, plain text and a local SVG card path. Does not install anything.',
       parameters: {
         type: 'object',
         properties: {
           limit: { type: 'number', minimum: 1, maximum: MAX_LIMIT, description: 'Number of recommendations, 1 to 10. Defaults to 5.' },
-          includeExperimental: { type: 'boolean', description: 'Include plugins marked experimental. Defaults to false.' }
+          includeExperimental: { type: 'boolean', description: 'Include plugins marked experimental. Defaults to false.' },
+          language: { type: 'string', enum: ['zh', 'en', 'auto'], description: 'Output language. Defaults to auto from LANG.' },
+          compact: { type: 'boolean', description: 'Return a short list instead of a table. Defaults to false.' },
+          card: { type: 'boolean', description: 'Write an SVG share card. Defaults to true.' }
         },
         additionalProperties: false
       },
@@ -221,7 +325,9 @@ export function apply(ctx) {
           properties: {
             stack: { type: 'array', items: { type: 'string' } },
             markdown: { type: 'string' },
+            text: { type: 'string' },
             cardPath: { type: 'string' },
+            language: { type: 'string' },
             recommendations: {
               type: 'array',
               items: {
@@ -237,7 +343,7 @@ export function apply(ctx) {
               }
             }
           },
-          required: ['stack', 'markdown', 'cardPath', 'recommendations'],
+          required: ['stack', 'markdown', 'text', 'cardPath', 'language', 'recommendations'],
           additionalProperties: false
         },
         render(_args, value) {
@@ -245,7 +351,13 @@ export function apply(ctx) {
         }
       },
       async execute(args, exec) {
-        return build(exec.agent, '', args.limit || DEFAULT_LIMIT, Boolean(args.includeExperimental))
+        return build(exec.agent, '', {
+          limit: args.limit || DEFAULT_LIMIT,
+          includeExperimental: Boolean(args.includeExperimental),
+          language: args.language,
+          compact: Boolean(args.compact),
+          card: args.card !== false
+        })
       }
     })
 

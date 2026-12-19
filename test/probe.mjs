@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply, inject } from '../index.js'
 
 assert.deepEqual(inject, ['commands', 'tools', 'workingDirectory'])
@@ -7,61 +9,60 @@ assert.deepEqual(inject, ['commands', 'tools', 'workingDirectory'])
 let command
 let tool
 let disposed = false
-
 const ctx = {
   workingDirectory: { get: () => process.cwd() },
   commands: { register: definition => { command = definition; return () => {} } },
   tools: { register: definition => { tool = definition; return () => {} } },
-  effect: callback => {
-    const cleanup = callback()
-    return { dispose: () => { cleanup(); disposed = true } }
-  }
+  effect: callback => { const cleanup = callback(); return { dispose: () => { cleanup(); disposed = true } } }
 }
-
 apply(ctx)
 assert.ok(command && command.name === 'radar')
 assert.ok(tool && tool.name === 'radar_recommend')
 
-const result = command.handler({
-  agent: { session: {} },
-  rawInput: '',
-  attachments: [],
-  signal: new AbortController().signal
-})
-assert.equal(result.kind, 'success')
-assert.match(result.text, /Detected stack:/)
-assert.match(result.text, /dsh-radar/)
-assert.equal(tool.output.render({}, { markdown: 'x' })[0].text, 'x')
+const agent = { session: {} }
+const signal = new AbortController().signal
 
-const value = await tool.execute({ limit: 3, includeExperimental: false }, {
-  agent: { session: {} },
-  signal: new AbortController().signal
-})
-assert.equal(value.recommendations.length, 3)
+// default call
+const value = await tool.execute({ limit: 5 }, { agent, signal })
+assert.equal(value.recommendations.length, 5)
+assert.equal(value.language, 'en')
+assert.match(value.markdown, /Detected stack/)
+assert.match(value.text, /dsh plugin add|Search in the DSH plugin panel/)
 assert.ok(existsSync(value.cardPath))
-assert.match(readFileSync(value.cardPath, 'utf8'), /^<svg /)
+assert.match(readFileSync(value.cardPath, 'utf8'), /<title>DSH Radar<\/title>/)
 
-const frontendDir = new URL('./fixtures/frontend/', import.meta.url).pathname
-const frontendResult = command.handler({
-  agent: { session: {} },
-  rawInput: frontendDir,
-  attachments: [],
-  signal: new AbortController().signal
-})
-assert.equal(frontendResult.kind, 'success')
-assert.match(frontendResult.text, /frontend/)
-assert.match(frontendResult.text, /DeepSeek Design/)
+// Chinese output
+const zh = await tool.execute({ language: 'zh', limit: 3, card: false }, { agent, signal })
+assert.equal(zh.language, 'zh')
+assert.equal(zh.cardPath, '')
+assert.match(zh.markdown, /识别的技术栈/)
+assert.equal(zh.recommendations.length, 3)
 
+// compact mode
+const compact = await tool.execute({ compact: true, limit: 2, card: false }, { agent, signal })
+assert.match(compact.markdown, /^Stack:/)
+assert.doesNotMatch(compact.markdown, /\| # \|/)
+
+// frontend stack detection from fixture with nested src and real dependencies
+const fixture = new URL('./fixtures/frontend/', import.meta.url).pathname
+const front = command.handler({ agent, rawInput: fixture, attachments: [], signal })
+assert.equal(front.kind, 'success')
+assert.match(front.text, /frontend/)
+assert.match(front.text, /DeepSeek Design/)
+
+// dedupe from profile patch
 const previousProfile = process.env.DSH_PROFILE_DIR
 process.env.DSH_PROFILE_DIR = new URL('./fixtures/profile/', import.meta.url).pathname
-const deduped = await tool.execute({ limit: 10, includeExperimental: false }, {
-  agent: { session: {} },
-  signal: new AbortController().signal
-})
+const deduped = await tool.execute({ limit: 10, card: false }, { agent, signal })
 assert.doesNotMatch(deduped.markdown, /dsh-context/)
 if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR
 else process.env.DSH_PROFILE_DIR = previousProfile
 
+// command flags
+const flagged = command.handler({ agent, rawInput: '--lang zh --compact --no-card', attachments: [], signal })
+assert.equal(flagged.kind, 'success')
+assert.match(flagged.text, /^栈:/)
+
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
-console.log('probe ok: stack=' + value.stack.join(',') + ' card=' + value.cardPath)
+console.log('probe ok: all checks passed')

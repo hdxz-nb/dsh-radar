@@ -22,7 +22,17 @@ In any session:
 /radar
 ```
 
-Or let the agent call `radar_recommend` (optional `limit` 1–10, `includeExperimental`). Both paths return a markdown table and write a share card to:
+Or let the agent call `radar_recommend`. Available options:
+
+- `limit` — 1 to 10 recommendations (default 5)
+- `language` — `zh`, `en`, or `auto` (default: detected from `LANG`)
+- `compact` — short list instead of a table
+- `card` — set to `false` to skip writing the SVG card
+- `includeExperimental` — include plugins marked experimental
+
+The command form accepts flags: `/radar --lang en --compact --no-card`, or an absolute workspace path.
+
+Both paths return markdown and plain text. When cards are enabled they are written to:
 
 ```text
 ~/Downloads/dsh-radar/radar-card-<timestamp>.svg
@@ -32,7 +42,9 @@ The card contains the detected stack, the five picks with short reasons, and thi
 
 ## What it detects
 
-`package.json`, lockfiles, `tsconfig.json`, Python/Go/Rust/Java manifests, Docker and CI files, common source-file extensions, and the first bytes of `AGENTS.md`, `CLAUDE.md`, and `README.md`. Reads are bounded and local.
+Project files are parsed rather than guessed: `package.json` dependencies and devDependencies are read as JSON, source-file extensions are sampled up to two directory levels deep, and lockfiles, `tsconfig.json`, Python/Go/Rust/Java manifests, Docker and CI files are recognized. The first bytes of `AGENTS.md`, `CLAUDE.md`, and `README.md` are also read. All reads are bounded and local.
+
+The SVG card includes a `<title>` and `<desc>` for screen readers. If the Downloads directory is not writable, the tool returns the recommendation without a card instead of failing.
 
 ## Catalog policy
 

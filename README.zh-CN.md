@@ -18,19 +18,31 @@ dsh plugin add github:hdxz-nb/dsh-radar
 
 ## 使用
 
-在任意会话中输入 `/radar`，或让智能体调用 `radar_recommend`（可选参数：`limit` 1–10、`includeExperimental`）。
+在任意会话中输入 `/radar`，或让智能体调用 `radar_recommend`。
+
+可选参数：
+
+- `limit` — 推荐数量，1–10（默认 5）
+- `language` — `zh`、`en` 或 `auto`（默认按系统语言自动判断）
+- `compact` — 用简短列表代替表格
+- `card` — 设为 `false` 则不生成 SVG 卡片
+- `includeExperimental` — 包含标记为实验性的插件
+
+命令形式支持参数：`/radar --lang zh --compact --no-card`，也可以跟一个绝对工作区路径。
 
 返回内容包括：
 
 - 识别出的技术栈；
-- 5 个推荐插件及推荐理由；
+- 推荐插件及中英文理由；
 - 一张 SVG 分享卡片，路径为 `~/Downloads/dsh-radar/radar-card-<时间戳>.svg`。
 
 卡片包含技术栈、推荐清单和仓库地址，可以直接发到社区。
 
 ## 识别依据
 
-读取范围包括 `package.json`、锁文件、`tsconfig.json`、Python / Go / Rust / Java 项目文件、Docker 与 CI 配置、常见源码后缀，以及 `AGENTS.md`、`CLAUDE.md`、`README.md` 的开头部分。所有读取都有字节上限，且只发生在本地。
+`package.json` 会按 JSON 解析，读取 dependencies 与 devDependencies；源码后缀会递归采样两层目录；同时识别锁文件、`tsconfig.json`、Python / Go / Rust / Java 项目文件、Docker 与 CI 配置，以及 `AGENTS.md`、`CLAUDE.md`、`README.md` 的开头部分。所有读取都有字节上限，且只发生在本地。
+
+SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Downloads 目录不可写，工具会返回推荐结果而不生成卡片，不会整体失败。
 
 ## 推荐目录
 
