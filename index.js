@@ -263,7 +263,11 @@ export function apply(ctx) {
       const opts = options || {}
       let root = agent && agent.session && wd ? wd.get(agent.session) : process.cwd()
       const input = String(rawInput || '').trim()
-      if (input.startsWith('/') && existsSync(input)) root = input
+      // Accept POSIX-style absolute paths (including file URL pathname on win32,
+      // e.g. /C:/repo) and native Windows drive paths as an explicit workspace root.
+      let candidate = input
+      if (/^\/[A-Za-z]:[\\/]/.test(candidate)) candidate = candidate.slice(1)
+      if (candidate && existsSync(candidate)) root = candidate
       const language = resolveLanguage(opts.language)
       const result = recommend(root, opts.limit, opts.includeExperimental)
       const markdown = renderMarkdown(result.tags, result.items, language, Boolean(opts.compact))
