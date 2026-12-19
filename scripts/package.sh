@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+NODE="${DSH_NODE_EXECUTABLE:-node}"
+if [ -n "${DSH_NODE_EXECUTABLE:-}" ]; then export ELECTRON_RUN_AS_NODE=1; fi
+"$NODE" -e "JSON.parse(require('node:fs').readFileSync('catalog.json','utf8'))"
+"$NODE" --check index.js
+artifact="dsh-radar-$("$NODE" -p "require('./package.json').version").tgz"
+rm -f "$artifact"
+tar --exclude='.git' --exclude='node_modules' --exclude='*.tgz' \
+  --exclude='test' --exclude='scripts' --exclude='launch' \
+  -czf "$artifact" package.json index.js catalog.json cordis.patch.yml \
+  locale icon.svg docs README.md README.zh-CN.md LICENSE
+echo "$artifact"
