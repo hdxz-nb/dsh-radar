@@ -75,9 +75,17 @@ window.__ModuleLoader__.load({
     const tr = (lang, key) => (TEXT[lang] || TEXT.zh)[key] || TEXT.en[key] || key;
     const fmtStars = n => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n || 0);
 
+    function resolveUiLang(selected) {
+      if (selected === 'zh' || selected === 'en') return selected
+      const nav = typeof navigator !== 'undefined'
+        ? (navigator.language || (navigator.languages && navigator.languages[0]) || '')
+        : ''
+      return /^zh/i.test(nav) ? 'zh' : 'en'
+    }
+
     function buildLine(state) {
       let line = '/radar --format ui --limit ' + state.limit;
-      if (state.lang === 'zh' || state.lang === 'en') line += ' --lang ' + state.lang;
+      line += ' --lang ' + resolveUiLang(state.lang);
       const q = state.search.trim().replace(/["']/g, '');
       if (q) line += ' --search "' + q + '"';
       if (state.experimental) line += ' --experimental';

@@ -338,6 +338,8 @@ assert.match(clientSrc, /window\.__ModuleLoader__\.load/)
 assert.match(clientSrc, /conversation\.composer\.dock/)
 assert.match(clientSrc, /remote\.commands\.execute/)
 assert.match(clientSrc, /h\('style', \{ 'data-dsh-radar': '1' \}, CSS\)/)
+assert.match(clientSrc, /resolveUiLang/)
+assert.match(clientSrc, /navigator\.language/)
 
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
