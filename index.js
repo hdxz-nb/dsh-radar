@@ -3,7 +3,7 @@ import { homedir, platform } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
-const VERSION = '0.4.0'
+const VERSION = '0.5.0'
 const REPORT_ROUTE = '/api/dsh-radar/report'
 const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))
 const KNOWN_TAGS = new Set(CATALOG.flatMap(item => item.stacks || []).filter(tag => tag !== 'all'))
@@ -502,11 +502,70 @@ function score(item, tags, installed, deps, evidence, strengths, includeInstalle
   }
 }
 
+const SEARCH_ALIASES = {
+  '前端': ['frontend', 'react', 'vue', 'typescript'],
+  '网页': ['frontend', 'browser'], '界面': ['frontend'], 'ui': ['frontend'],
+  '数据库': ['database', 'data'], '数据': ['data', 'database'], 'sql': ['database', 'data'], '存储': ['database', 'data'],
+  '浏览器': ['browser'], '容器': ['docker', 'kubernetes'], 'docker': ['docker', 'devops'],
+  'k8s': ['kubernetes'], 'kubernetes': ['kubernetes', 'devops'], '编排': ['kubernetes', 'docker'],
+  '运维': ['devops', 'docker', 'kubernetes'], '监控': ['devops', 'data'], '日志': ['devops', 'data'],
+  '测试': ['test'], '安全': ['security'], '漏洞': ['security'], '审计': ['security'],
+  '终端': ['terminal'], '命令行': ['terminal'], 'shell': ['terminal'],
+  '文档': ['docs'], '智能体': ['agent'], '人工智能': ['agent', 'data'], 'ai': ['agent', 'data'],
+  'windows': ['windows', 'desktop'], '桌面': ['desktop', 'windows'], '窗口': ['windows', 'desktop'],
+  'git': ['git'], '版本控制': ['git'], 'python': ['python'], 'py': ['python'],
+  'node': ['node', 'typescript', 'frontend'], 'nodejs': ['node', 'typescript'],
+  'javascript': ['node', 'frontend', 'typescript'], 'js': ['node', 'frontend'],
+  'typescript': ['typescript', 'frontend', 'node'], 'ts': ['typescript', 'frontend'],
+  'go': ['go'], 'golang': ['go'], 'rust': ['rust'], 'vue': ['vue', 'frontend'], 'react': ['react', 'frontend'],
+  '性能': ['devops', 'data'], '调试': ['devops', 'terminal'], '效率': ['devops', 'terminal', 'docs']
+}
+
+function hasDirectNameHit(token) {
+  return CATALOG.some(item => String(item.name || '').toLowerCase().includes(token) || String(item.id || '').toLowerCase().includes(token))
+}
+
+function expandQuery(query) {
+  return String(query || '').toLowerCase().split(/\s+/).map(token => token.trim()).filter(Boolean).map(token => {
+    const terms = new Set([token])
+    if (!hasDirectNameHit(token)) for (const alias of SEARCH_ALIASES[token] || []) terms.add(alias)
+    return [...terms]
+  })
+}
+
+function editDistance(a, b, max) {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i]
+    let rowMin = i
+    for (let j = 1; j <= b.length; j++) {
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (curr[j] < rowMin) rowMin = curr[j]
+    }
+    if (rowMin > max) return max + 1
+    prev = curr
+  }
+  return prev[b.length]
+}
+
+function fuzzyContains(haystack, needle) {
+  if (haystack.includes(needle)) return true
+  if (needle.length < 5) return false
+  const maxDist = needle.length >= 8 ? 2 : 1
+  return haystack.split(/[^a-z0-9\u4e00-\u9fa5]+/i).some(word =>
+    Math.abs(word.length - needle.length) <= maxDist && editDistance(word, needle, maxDist) <= maxDist
+  )
+}
+
 function matchesQuery(item, query) {
-  if (!query) return true
-  const needle = String(query).toLowerCase()
-  return [item.id, item.name, item.why, item.whyEn, item.category, ...(item.stacks || [])]
-    .some(field => String(field || '').toLowerCase().includes(needle))
+  const groups = expandQuery(query)
+  if (!groups.length) return true
+  const shortFields = [item.id, item.name, item.category, item.repo, ...(item.stacks || [])]
+    .map(value => String(value || '').toLowerCase())
+  const longFields = [item.why, item.whyEn].map(value => String(value || '').toLowerCase())
+  return groups.every(terms => terms.some(term =>
+    shortFields.some(field => fuzzyContains(field, term)) || longFields.some(field => field.includes(term))
+  ))
 }
 
 const PROJECT_MANIFESTS = new Set([
@@ -980,6 +1039,7 @@ export function apply(ctx) {
         generatedAt: new Date().toISOString(),
         language,
         query: opts.search || '',
+        searchTerms: [...new Set(expandQuery(opts.search).flat())],
         stack: result.tags,
         scanRoot: result.scanRoot,
         projectDir: renderOpts.projectDir,
@@ -1066,7 +1126,7 @@ export function apply(ctx) {
           card: { type: 'boolean', description: 'Write an SVG share card. Defaults to true.' },
           explain: { type: 'boolean', description: 'Include matched tags, dependencies, file signals and score for each recommendation. Defaults to false.' },
           format: { type: 'string', enum: ['markdown', 'json', 'text'], description: 'Rendered output format. Defaults to markdown. json includes evidence, excluded counts and installCommands.' },
-          search: { type: 'string', description: 'Only recommend plugins whose name, description, category or stacks match this keyword.' }
+          search: { type: 'string', description: 'Filter plugins by keyword, Chinese/English stack alias (e.g. 前端, 数据库, 容器, docker) or fuzzy name match.' }
         },
         additionalProperties: false
       },
@@ -1175,6 +1235,7 @@ export function apply(ctx) {
             const agent = sessionId && ctx.agents ? ctx.agents.get(sessionId) : undefined
             if (sessionId && !agent) return reply({ ok: false, error: 'session is not live' }, 404)
             const options = body && body.options && typeof body.options === 'object' ? body.options : {}
+            const wantsCard = body && body.action === 'card'
             const value = build(agent, typeof body.path === 'string' ? body.path : '', {
               limit: options.limit,
               language: options.language,
@@ -1183,11 +1244,13 @@ export function apply(ctx) {
               includeUnverified: Boolean(options.includeUnverified),
               includeInstalled: Boolean(options.includeInstalled),
               compact: Boolean(options.compact),
-              card: options.card !== false,
+              card: wantsCard ? false : options.card !== false,
               cardPath: options.cardPath,
               format: 'json'
             })
-            return reply({ ok: true, value: JSON.parse(value.json) })
+            const parsed = JSON.parse(value.json)
+            if (wantsCard) return reply({ ok: true, svg: renderSvg(parsed.stack, parsed.recommendations, parsed.language, parsed.dependencies) })
+            return reply({ ok: true, value: parsed })
           } catch (error) {
             return reply({ ok: false, error: error && error.message ? error.message : String(error) }, 400)
           }

@@ -18,13 +18,13 @@ DeepSeek Harness 的插件数量已经很多。真正的问题不是“有没有
 dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
-也可以下载 release 压缩包后执行 `dsh plugin add ./dsh-radar-0.4.0.tgz`。该 bundle 没有构建脚本，不需要配置 `allowBuilds`。
+也可以下载 release 压缩包后执行 `dsh plugin add ./dsh-radar-0.5.0.tgz`。该 bundle 没有构建脚本，不需要配置 `allowBuilds`。
 
 ## 使用
 
-### 可视化面板（v0.4.0）
+### 可视化面板（v0.5.0）
 
-输入框下方的扩展坞里会出现 **插件雷达 / Plugin Radar** 按钮。点开即可扫描当前会话的工作区，并以卡片形式查看每条推荐：理由、核验/风险/stars 标签、命中信号、安装命令一键复制，另有搜索、数量（1–10）、语言切换、筛选开关与分享卡片路径。面板通过 Host 精确路由 `/api/dsh-radar/report` 与扫描引擎通信，复用同一套评分逻辑，但不会向聊天写入命令记录或 JSON，也不会自动安装任何插件；在 monorepo 中按成员项目分组展示推荐。
+输入框下方的扩展坞里会出现 **插件雷达 / Plugin Radar** 按钮。点开即可扫描当前会话的工作区，并以卡片形式查看每条推荐：理由、核验/风险/stars 标签、命中信号、安装命令一键复制、可展开的评分明细与核验日期；搜索支持中文别名（前端/数据库/容器等）、名称模糊匹配、280ms 防抖与 `/` 快捷键；底部可一键下载 SVG 卡片或复制全部安装命令。面板通过 Host 精确路由 `/api/dsh-radar/report` 与扫描引擎通信，复用同一套评分逻辑，但不会向聊天写入命令记录或 JSON，也不会自动安装任何插件；在 monorepo 中按可折叠的成员项目分组展示推荐。
 
 ### 命令与工具
 
@@ -39,7 +39,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 - `includeExperimental` — 包含标记为实验性的插件
 - `includeUnverified` — 包含未核验或风险未知的插件
 - `includeInstalled` — 包含当前 profile 中已安装的插件
-- `search` — 按名称、仓库、理由或标签过滤目录后再排序
+- `search` — 按名称、仓库、理由、标签、中英文别名（如 前端、数据库、容器）或模糊名称过滤目录后再排序
 - `cardPath` — 自定义 SVG 卡片输出路径（自动创建父目录）
 - `explain` — 输出每条推荐的命中标签、依赖、文件信号与评分拆解
 - `format` — `markdown`、`json` 或 `text`；`json` 返回结构化报告，含 `version`、`query`、`stack`、`scanRoot`、`projectDir`、`evidence`、`excluded` 统计、`groups`（monorepo 成员分组）、`installCommands`、`cardPath` 与逐条 `scoreBreakdown`
@@ -78,7 +78,7 @@ SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Down
 
 ## 项目状态
 
-当前版本为 0.4.0：78 条目录（73 条 GitHub API 已核验）、加权信号识别、强证据门槛、分类上限、可解释评分、JSON 输出、嵌套项目与 monorepo 成员分组、composer dock 可视化面板（独立 Host 路由，不污染聊天）与 CI 校验。
+当前版本为 0.5.0：78 条目录（73 条 GitHub API 已核验）、加权信号识别、强证据门槛、分类上限、可解释评分、JSON 输出、嵌套项目与 monorepo 成员分组、composer dock 可视化面板（独立 Host 路由，不污染聊天）与 CI 校验。
 
 仓库地址：https://github.com/hdxz-nb/dsh-radar
 

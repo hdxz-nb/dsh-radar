@@ -1,6 +1,6 @@
 {
   "name": "dsh-radar",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Repo-aware DSH plugin recommender. Scan your stack and get five verified plugins plus a shareable recommendation card.",
   "type": "module",
   "main": "index.js",

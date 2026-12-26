@@ -16,13 +16,13 @@ Requires DSH `^0.3.0-rc.3`.
 dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
-Or download a release tarball and run `dsh plugin add ./dsh-radar-0.4.0.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.
+Or download a release tarball and run `dsh plugin add ./dsh-radar-0.5.0.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.
 
 ## Use
 
-### Visual panel (v0.4.0)
+### Visual panel (v0.5.0)
 
-Click **Plugin Radar / 插件雷达** in the composer dock below the input box. The panel scans the current session workspace and shows one card per pick with the reason, verified/risk/stars badges, matched signals, a one-click copy install command, search, result count (1–10), language toggle, filter switches and the share-card path. It talks to the Host over the exact `/api/dsh-radar/report` route and shares the same ranking engine, without posting command events or JSON into the chat; in a monorepo, picks are grouped by workspace member. Nothing is installed automatically.
+Click **Plugin Radar / 插件雷达** in the composer dock below the input box. The panel scans the current session workspace and shows one card per pick with the reason, verified/risk/stars badges, matched signals, a one-click copy install command, expandable score breakdown, search (Chinese aliases such as 前端/数据库/容器, fuzzy name match, 280 ms debounce, `/` shortcut), result count (1–10), language toggle, filter switches, downloadable SVG card and "Copy all commands". It talks to the Host over the exact `/api/dsh-radar/report` route and shares the same ranking engine, without posting command events or JSON into the chat; in a monorepo, picks are grouped by collapsible workspace member. Nothing is installed automatically.
 
 ### Command and tool
 
@@ -41,7 +41,7 @@ Or let the agent call `radar_recommend`. Available options:
 - `includeExperimental` — include plugins marked experimental
 - `includeUnverified` — include unverified or unknown-risk plugins
 - `includeInstalled` — include plugins already installed in the active profile
-- `search` — filter the catalog by name, repo, reason or tags before ranking
+- `search` — filter the catalog by name, repo, reason, tags, Chinese/English aliases (e.g. 前端, 数据库, 容器) or fuzzy name match before ranking
 - `cardPath` — write the SVG card to a custom path (parent directories are created)
 - `explain` — include matched tags, dependencies, file signals and score breakdown for each pick
 - `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `version`, `query`, `stack`, `scanRoot`, `projectDir`, `evidence`, `excluded` counts, `groups` (monorepo members), `installCommands`, `cardPath` and per-plugin `scoreBreakdown`

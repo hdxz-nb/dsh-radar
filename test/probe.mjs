@@ -309,7 +309,7 @@ assert.match(found.markdown, /分享卡片|Card:/)
 assert.ok(found.recommendations[0].scoreBreakdown)
 assert.equal(typeof found.recommendations[0].scoreBreakdown.evidenceBonus, 'number')
 const parsedV2 = JSON.parse(found.json)
-assert.equal(parsedV2.version, '0.4.0')
+assert.equal(parsedV2.version, '0.5.0')
 assert.equal(parsedV2.query, 'SQL')
 assert.equal(parsedV2.cardPath, found.cardPath)
 const customDir = mkdtempSync(join(tmpdir(), 'dsh-card-'))
@@ -349,7 +349,7 @@ const cmdUi = command.handler({ agent, rawInput: '--format ui --no-card --limit 
 assert.equal(cmdUi.kind, 'success')
 assert.equal(cmdUi.text.includes('\n'), false)
 const uiReport = JSON.parse(cmdUi.text)
-assert.equal(uiReport.version, '0.4.0')
+assert.equal(uiReport.version, '0.5.0')
 assert.equal(uiReport.recommendations.length, 3)
 assert.equal(uiReport.projectDir, 'my-app')
 assert.equal(typeof uiReport.scanRoot, 'string')
@@ -369,7 +369,7 @@ const routePayload = await routeResponse.json()
 assert.equal(routePayload.ok, true)
 assert.equal(routePayload.value.language, 'zh')
 assert.equal(routePayload.value.recommendations.length, 2)
-assert.equal(routePayload.value.version, '0.4.0')
+assert.equal(routePayload.value.version, '0.5.0')
 const deadSession = await registeredRoute.fetch(new Request('http://localhost/api/dsh-radar/report', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -412,6 +412,32 @@ assert.match(clientSrc, /api\/dsh-radar\/report/)
 assert.match(clientSrc, /h\('style', \{ 'data-dsh-radar': '1' \}, CSS\)/)
 assert.match(clientSrc, /resolveUiLang/)
 assert.match(clientSrc, /navigator\.language/)
+assert.match(clientSrc, /downloadCard/)
+assert.match(clientSrc, /action: 'card'/)
+assert.match(clientSrc, /searchRef/)
+assert.match(clientSrc, /dsh-radar-detail/)
+assert.match(clientSrc, /dsh-radar-group-toggle/)
+assert.match(clientSrc, /copyAll/)
+
+// v0.5.0 #1: Chinese aliases, multi-word filters and fuzzy name matching
+const zhAlias = await tool.execute({ limit: 5, search: '前端', card: false }, { agent, signal })
+assert.ok(zhAlias.recommendations.length > 0)
+assert.ok(JSON.parse(zhAlias.json).searchTerms.includes('frontend'))
+assert.ok(zhAlias.recommendations.some(x => (catalog.find(c => c.name === x.name).stacks || []).some(t => ['frontend', 'react', 'vue', 'typescript'].includes(t))))
+const fuzzy = await tool.execute({ limit: 10, search: 'Remoton', card: false }, { agent, signal })
+assert.ok(fuzzy.recommendations.some(x => x.name === 'DSH Remotion'))
+
+// v0.5.0 #2: exact Host route returns SVG for panel download without writing a file
+const cardResponse = await registeredRoute.fetch(new Request('http://localhost/api/dsh-radar/report', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ sessionId: 'live-session', options: { limit: 2, language: 'zh' }, action: 'card' })
+}))
+assert.equal(cardResponse.status, 200)
+const cardPayload = await cardResponse.json()
+assert.equal(cardPayload.ok, true)
+assert.match(cardPayload.svg, /<title>DSH Radar<\/title>/)
+assert.match(cardPayload.svg, /v0\.5\.0/)
 
 // v0.3.1: workspace glob aggregation and depth-2 nested project detection
 const wsRoot = mkdtempSync(join(tmpdir(), 'dsh-ws-'))

@@ -57,7 +57,13 @@ window.__ModuleLoader__.load({
       '.dsh-radar-compact-why{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary,#666);font-size:11px;}',
       '.dsh-radar-toast{padding:4px 9px;border-radius:7px;background:var(--dsw-alias-button-ghost-active-fill,rgba(128,128,128,.16));color:var(--dsw-alias-label-primary,#222);font-size:10.5px;}',
       '.dsh-radar-group{margin-bottom:14px;}',
-      '.dsh-radar-group-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px;padding:0 0 5px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));color:var(--dsw-alias-label-primary,#222);font-size:12px;font-weight:600;}'
+      '.dsh-radar-group-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px;padding:0 0 5px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));color:var(--dsw-alias-label-primary,#222);font-size:12px;font-weight:600;}',
+      '.dsh-radar-item-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:6px;}',
+      '.dsh-radar-detail{margin-top:7px;padding:7px 9px;border-radius:7px;background:var(--dsw-alias-bg-base,transparent);border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));color:var(--dsw-alias-label-secondary,#666);font-size:10.5px;line-height:1.6;}',
+      '.dsh-radar-detail-row{overflow-wrap:anywhere;}',
+      '.dsh-radar-group-toggle{margin-left:auto;height:22px;padding:0 7px;border-radius:5px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:transparent;color:var(--dsw-alias-label-secondary,#666);font-size:10.5px;cursor:pointer;}',
+      '.dsh-radar-group-toggle:hover{background:var(--dsw-alias-button-ghost-active-fill,rgba(128,128,128,.12));}',
+      '.dsh-radar-foot-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}'
     ].join('');
 
     const TEXT = {
@@ -70,7 +76,11 @@ window.__ModuleLoader__.load({
         scanning: '正在扫描项目并生成推荐…', noResults: '没有匹配的插件，试试放宽筛选条件。',
         fail: '扫描失败', lang: '语言', limit: '数量', compact: '紧凑', detailed: '详细',
         close: '关闭', copiedToast: '已复制到剪贴板',
-        excludedExp: '实验性', excludedUnverified: '未核验/风险未知', excludedSearch: '搜索不匹配', excludedInstalled: '已安装'
+        details: '详情', hide: '收起', collapse: '折叠', expand: '展开',
+        copyAll: '复制全部命令', download: '下载 SVG', downloaded: 'SVG 已下载',
+        alias: '别名匹配', score: '评分', verifiedAt: '核验于', breakdown: '明细',
+        excludedExp: '实验性', excludedUnverified: '未核验/风险未知', excludedSearch: '搜索不匹配', excludedInstalled: '已安装',
+        breakdownLabels: { base: '基础', evidenceBonus: '证据', popularity: '热度', verifiedBonus: '核验', riskPenalty: '风险', installedPenalty: '已安装' }
       },
       en: {
         button: 'Plugin Radar', scan: 'Scan', refresh: 'Refresh', search: 'Search plugins / keywords',
@@ -81,7 +91,11 @@ window.__ModuleLoader__.load({
         scanning: 'Scanning project and ranking plugins…', noResults: 'No matches. Try relaxing the filters.',
         fail: 'Scan failed', lang: 'Lang', limit: 'Count', compact: 'Compact', detailed: 'Detailed',
         close: 'Close', copiedToast: 'Copied to clipboard',
-        excludedExp: 'Experimental', excludedUnverified: 'Unverified / unknown risk', excludedSearch: 'Search mismatch', excludedInstalled: 'Installed'
+        details: 'Details', hide: 'Hide', collapse: 'Collapse', expand: 'Expand',
+        copyAll: 'Copy all commands', download: 'Download SVG', downloaded: 'SVG downloaded',
+        alias: 'Alias match', score: 'Score', verifiedAt: 'Verified', breakdown: 'Breakdown',
+        excludedExp: 'Experimental', excludedUnverified: 'Unverified / unknown risk', excludedSearch: 'Search mismatch', excludedInstalled: 'Installed',
+        breakdownLabels: { base: 'Base', evidenceBonus: 'Evidence', popularity: 'Popularity', verifiedBonus: 'Verified', riskPenalty: 'Risk', installedPenalty: 'Installed' }
       }
     };
     const tr = (lang, key) => (TEXT[lang] || TEXT.zh)[key] || TEXT.en[key] || key;
@@ -134,6 +148,26 @@ window.__ModuleLoader__.load({
       return parsed;
     }
 
+    async function downloadCard(sessionId, options) {
+      if (!sessionId) throw new Error('Radar requires an active session');
+      const response = await fetch('api/dsh-radar/report', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, options: Object.assign({}, options, { card: false }), action: 'card' })
+      });
+      const payload = await response.json();
+      if (!response.ok || !payload || !payload.ok || typeof payload.svg !== 'string') {
+        throw new Error(String((payload && payload.error) || ('HTTP ' + response.status)));
+      }
+      const url = URL.createObjectURL(new Blob([payload.svg], { type: 'image/svg+xml;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'dsh-radar-' + Date.now() + '.svg';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     function RadarIcon() {
       return h('svg', { className: 'dsh-radar-svg', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
         h('circle', { cx: '12', cy: '12', r: '9' }),
@@ -159,8 +193,13 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('');
       const [copied, setCopied] = useState('');
       const [showExcluded, setShowExcluded] = useState(false);
+      const [details, setDetails] = useState({});
+      const [collapsed, setCollapsed] = useState({});
+      const [notice, setNotice] = useState('');
       const [started, setStarted] = useState(false);
       const alive = useRef(true);
+      const searchRef = useRef(null);
+      const lastAuto = useRef('');
       useEffect(() => () => { alive.current = false; }, []);
 
       useEffect(() => {
@@ -169,7 +208,13 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!open) return;
-        const onKey = e => { if (e.key === 'Escape') setOpen(false); };
+        const onKey = e => {
+          if (e.key === 'Escape') { setOpen(false); return; }
+          if (e.key === '/' && !(e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || ''))) {
+            e.preventDefault();
+            if (searchRef.current) searchRef.current.focus();
+          }
+        };
         globalThis.addEventListener('keydown', onKey);
         return () => globalThis.removeEventListener('keydown', onKey);
       }, [open]);
@@ -205,11 +250,28 @@ window.__ModuleLoader__.load({
               )
             : null,
           h('div', { className: 'dsh-radar-install' },
-            h('code', { className: 'dsh-radar-code', title: item.install }, item.install),
+            h('code', { className: 'dsh-radar-code', title: item.install }, item.install)
+          ),
+          h('div', { className: 'dsh-radar-item-actions' },
+            h('button', {
+              type: 'button', className: 'dsh-radar-ghost',
+              onClick: () => setDetails(v => Object.assign({}, v, { [keyPrefix + index]: !v[keyPrefix + index] }))
+            }, details[keyPrefix + index] ? tr(l, 'hide') : tr(l, 'details')),
             h('button', { type: 'button', className: 'dsh-radar-ghost', onClick: () => void copy(item.install, keyPrefix + index) },
               copied === keyPrefix + index ? tr(l, 'copied') : tr(l, 'copy')
             )
-          )
+          ),
+          details[keyPrefix + index] ? h('div', { className: 'dsh-radar-detail' },
+            h('div', { className: 'dsh-radar-detail-row' },
+              tr(l, 'score') + ': ' + item.score + ' (T' + item.tier + ')' +
+              (item.verifiedAt ? ' · ' + tr(l, 'verifiedAt') + ': ' + item.verifiedAt : '')
+            ),
+            h('div', { className: 'dsh-radar-detail-row' },
+              tr(l, 'breakdown') + ': ' + Object.entries(item.scoreBreakdown || {}).map(([k, v]) =>
+                (tr(l, 'breakdownLabels')[k] || k) + '=' + v
+              ).join(' · ')
+            )
+          ) : null
         ));
       };
       const copy = useCallback(async (value, key) => {
@@ -222,6 +284,22 @@ window.__ModuleLoader__.load({
           if (alive.current) setError(String(tr(l, 'fail')) + ': clipboard');
         }
       }, [l]);
+
+      const copyAll = useCallback(async () => {
+        if (!report || !report.installCommands || !report.installCommands.length) return;
+        await copy(report.installCommands.join('\n'), 'all');
+        if (alive.current) { setNotice(tr(l, 'copiedToast')); setTimeout(() => { if (alive.current) setNotice(''); }, 1800); }
+      }, [report, copy, l]);
+
+      const download = useCallback(async () => {
+        if (!report || !sessionId) return;
+        try {
+          await downloadCard(sessionId, buildOptions(state));
+          if (alive.current) { setNotice(tr(l, 'downloaded')); setTimeout(() => { if (alive.current) setNotice(''); }, 1800); }
+        } catch (err) {
+          if (alive.current) setError(String(tr(l, 'fail')) + ': ' + (err && err.message ? err.message : err));
+        }
+      }, [report, sessionId, state, l]);
 
       const scan = useCallback(async (overrideState) => {
         if (busy || !sessionId) return;
@@ -239,9 +317,18 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (open && !started && sessionId) {
           setStarted(true);
+          lastAuto.current = JSON.stringify(state);
           void scan();
         }
       }, [open, started, sessionId]);
+
+      useEffect(() => {
+        if (!open || !started || !sessionId) return;
+        const key = JSON.stringify(state);
+        if (key === lastAuto.current) return;
+        const timer = setTimeout(() => { lastAuto.current = key; void scan(); }, 280);
+        return () => clearTimeout(timer);
+      }, [open, started, sessionId, search, limit, lang, experimental, unverified, installed, compact]);
 
       return h('div', { className: 'dsh-radar-root' },
         h('style', { 'data-dsh-radar': '1' }, CSS),
@@ -266,10 +353,10 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dsh-radar-controls' },
             h('div', { className: 'dsh-radar-row' },
               h('input', {
-                type: 'search', className: 'dsh-radar-input', value: search,
+                ref: searchRef, type: 'search', className: 'dsh-radar-input', value: search,
                 placeholder: tr(l, 'search'), 'aria-label': tr(l, 'search'),
                 onChange: e => setSearch(e.target.value),
-                onKeyDown: e => { if (e.key === 'Enter') void scan(); }
+                onKeyDown: e => { if (e.key === 'Enter') { lastAuto.current = JSON.stringify(state); void scan(); } }
               }),
               h('select', { className: 'dsh-radar-select', value: limit, 'aria-label': tr(l, 'limit'), onChange: e => setLimit(e.target.value) },
                 [1,2,3,4,5,6,7,8,9,10].map(n => h('option', { key: n, value: String(n) }, String(n)))
@@ -304,6 +391,9 @@ window.__ModuleLoader__.load({
                 (report.stack || []).map(tag => h('span', { key: tag, className: 'dsh-radar-chip' }, tag)),
                 report.projectDir ? h('span', { className: 'dsh-radar-chip' }, tr(l, 'project') + ': ' + report.projectDir) : null,
                 groups ? h('span', { className: 'dsh-radar-chip' }, tr(l, 'projects') + ': ' + groups.length) : null,
+                report.searchTerms && report.searchTerms.length > 1
+                  ? h('span', { className: 'dsh-radar-chip', title: report.searchTerms.join(', ') }, tr(l, 'alias') + ': ' + report.searchTerms.slice(1, 5).join(', '))
+                  : null,
                 (report.dependencies || []).slice(0, 4).map(dep => h('span', { key: dep, className: 'dsh-radar-chip' }, dep)),
                 report.excluded && (report.excluded.experimental + report.excluded.unverified + report.excluded.search > 0)
                   ? h('button', {
@@ -323,23 +413,32 @@ window.__ModuleLoader__.load({
               groups ? groups.map((group, gi) => h('div', { key: group.dir, className: 'dsh-radar-group' },
                 h('div', { className: 'dsh-radar-group-head' },
                   h('span', null, tr(l, 'project') + ': ' + group.dir),
-                  (group.stack || []).slice(0, 4).map(tag => h('span', { key: tag, className: 'dsh-radar-chip' }, tag))
+                  (group.stack || []).slice(0, 4).map(tag => h('span', { key: tag, className: 'dsh-radar-chip' }, tag)),
+                  h('button', {
+                    type: 'button', className: 'dsh-radar-group-toggle',
+                    onClick: () => setCollapsed(v => Object.assign({}, v, { [group.dir]: !v[group.dir] }))
+                  }, collapsed[group.dir] ? tr(l, 'expand') : tr(l, 'collapse'))
                 ),
-                renderItems(group.recommendations, 'g' + gi + '-')
+                collapsed[group.dir]
+                  ? h('span', { className: 'dsh-radar-chip' }, (group.recommendations || []).length + ' ' + tr(l, 'button'))
+                  : renderItems(group.recommendations, 'g' + gi + '-')
               )) : renderItems(report.recommendations, 'i')
             ) : null
           ),
           h('div', { className: 'dsh-radar-foot' },
-            copied ? h('span', { className: 'dsh-radar-toast' }, tr(l, 'copiedToast')) : null,
-            h('span', null,
-              report && report.cardPath
-                ? h('span', null, tr(l, 'card') + ': ' + report.cardPath.split('/').pop() + '  ',
-                    h('button', { type: 'button', className: 'dsh-radar-ghost', onClick: () => void copy(report.cardPath, 'card') },
-                      copied === 'card' ? tr(l, 'copied') : tr(l, 'copy')
-                    )
-                  )
-                : h('a', { className: 'dsh-radar-link', href: report ? report.repo : 'https://github.com/hdxz-nb/dsh-radar', target: '_blank', rel: 'noopener noreferrer' }, 'dsh-radar')
+            h('div', { className: 'dsh-radar-foot-actions' },
+              h('button', {
+                type: 'button', className: 'dsh-radar-ghost',
+                disabled: !report || !report.recommendations || !report.recommendations.length,
+                onClick: () => void copyAll()
+              }, tr(l, 'copyAll')),
+              h('button', {
+                type: 'button', className: 'dsh-radar-ghost', disabled: !report || busy,
+                title: report && report.cardPath || tr(l, 'download'),
+                onClick: () => void download()
+              }, tr(l, 'download'))
             ),
+            notice ? h('span', { className: 'dsh-radar-toast' }, notice) : null,
             h('a', { className: 'dsh-radar-link', href: 'https://github.com/hdxz-nb/dsh-radar', target: '_blank', rel: 'noopener noreferrer' }, 'GitHub')
           )
         ) : null
