@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 
@@ -267,7 +267,11 @@ export function apply(ctx) {
       // e.g. /C:/repo) and native Windows drive paths as an explicit workspace root.
       let candidate = input
       if (/^\/[A-Za-z]:[\\/]/.test(candidate)) candidate = candidate.slice(1)
-      if (candidate && existsSync(candidate)) root = candidate
+      try {
+        if (candidate && statSync(candidate).isDirectory()) root = candidate
+      } catch {
+        // Missing or unreadable path: keep the workspace root.
+      }
       const language = resolveLanguage(opts.language)
       const result = recommend(root, opts.limit, opts.includeExperimental)
       const markdown = renderMarkdown(result.tags, result.items, language, Boolean(opts.compact))

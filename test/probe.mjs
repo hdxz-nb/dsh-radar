@@ -63,6 +63,16 @@ const flagged = command.handler({ agent, rawInput: '--lang zh --compact --no-car
 assert.equal(flagged.kind, 'success')
 assert.match(flagged.text, /^栈:/)
 
+// an existing file path must not override the workspace root
+const repoDir = new URL('../', import.meta.url).pathname
+const filePath = new URL('../package.json', import.meta.url).pathname
+const withDir = command.handler({ agent, rawInput: repoDir + ' --no-card', attachments: [], signal })
+const withFile = command.handler({ agent, rawInput: filePath + ' --no-card', attachments: [], signal })
+assert.equal(withDir.kind, 'success')
+assert.equal(withFile.kind, 'success')
+assert.equal(withFile.text, withDir.text)
+assert.match(withFile.text, /node/)
+
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
 console.log('probe ok: all checks passed')
