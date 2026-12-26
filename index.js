@@ -829,6 +829,7 @@ export function apply(ctx) {
       const result = recommend(root, opts.limit, opts)
       const renderOpts = {
         explain: Boolean(opts.explain),
+        compact: Boolean(opts.compact),
         ranked: result.ranked,
         excluded: result.excluded,
         projectDir: result.scanRoot !== root ? basename(result.scanRoot) : ''

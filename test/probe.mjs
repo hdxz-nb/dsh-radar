@@ -227,12 +227,21 @@ assert.equal(cmdExplain.kind, 'success')
 assert.match(cmdExplain.text, /信号: /)
 const cmdExplainMd = command.handler({ agent, rawInput: '--lang zh --explain --no-card --format markdown', attachments: [], signal })
 assert.match(cmdExplainMd.text, /匹配信号/)
+const cmdCompact = command.handler({ agent, rawInput: '--lang zh --compact --no-card', attachments: [], signal })
+assert.equal(cmdCompact.kind, 'success')
+assert.ok(cmdCompact.text.split('\n').length < cmdExplain.text.split('\n').length)
+assert.match(cmdCompact.text, /^1\. /m)
 const repoDir2 = new URL('../', import.meta.url).pathname
 const pathText = command.handler({ agent, rawInput: repoDir2 + ' --format text --no-card', attachments: [], signal })
 assert.equal(pathText.kind, 'success')
 assert.match(pathText.text, /^Stack:/)
 
 // SVG background scales with card height
+const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+assert.match(clientSource, /dsh-radar:prefs:v1/)
+assert.match(clientSource, /dsh-radar-excluded-detail/)
+assert.match(clientSource, /dsh-radar-compact-item/)
+assert.match(clientSource, /dsh-radar-toast/)
 const svgRectHeight = Number(/<rect width="640" height="(\d+)"/.exec(svg)[1])
 assert.equal(svgRectHeight, height)
 

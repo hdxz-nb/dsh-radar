@@ -49,7 +49,13 @@ window.__ModuleLoader__.load({
       '.dsh-radar-link{color:var(--dsw-alias-link,#4d6bfe);text-decoration:none;}',
       '.dsh-radar-link:hover{text-decoration:underline;}',
       '.dsh-radar-state{padding:20px 10px;text-align:center;color:var(--dsw-alias-label-secondary,#666);font-size:12px;}',
-      '.dsh-radar-err{color:var(--dsw-alias-state-error-primary,#d13438);font-size:11px;margin-top:4px;}'
+      '.dsh-radar-err{color:var(--dsw-alias-state-error-primary,#d13438);font-size:11px;margin-top:4px;}',
+      '.dsh-radar-toggle{height:26px;padding:0 8px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-secondary,#666);font-size:11px;cursor:pointer;}',
+      '.dsh-radar-toggle.active{background:var(--dsw-alias-button-ghost-active-fill,rgba(128,128,128,.16));color:var(--dsw-alias-label-primary,#222);}',
+      '.dsh-radar-excluded-detail{margin:-4px 0 10px;padding:7px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-secondary,#666);font-size:10.5px;line-height:1.6;}',
+      '.dsh-radar-compact-item{display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-layer-2,transparent));margin-bottom:5px;min-width:0;}',
+      '.dsh-radar-compact-why{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary,#666);font-size:11px;}',
+      '.dsh-radar-toast{padding:4px 9px;border-radius:7px;background:var(--dsw-alias-button-ghost-active-fill,rgba(128,128,128,.16));color:var(--dsw-alias-label-primary,#222);font-size:10.5px;}'
     ].join('');
 
     const TEXT = {
@@ -60,7 +66,9 @@ window.__ModuleLoader__.load({
         copy: '复制', copied: '已复制', card: '分享卡片', open: '打开雷达',
         empty: '还没有扫描结果，点击「扫描」按当前项目技术栈推荐插件。',
         scanning: '正在扫描项目并生成推荐…', noResults: '没有匹配的插件，试试放宽筛选条件。',
-        fail: '扫描失败', lang: '语言', limit: '数量'
+        fail: '扫描失败', lang: '语言', limit: '数量', compact: '紧凑', detailed: '详细',
+        close: '关闭', copiedToast: '已复制到剪贴板',
+        excludedExp: '实验性', excludedUnverified: '未核验/风险未知', excludedSearch: '搜索不匹配', excludedInstalled: '已安装'
       },
       en: {
         button: 'Plugin Radar', scan: 'Scan', refresh: 'Refresh', search: 'Search plugins / keywords',
@@ -69,11 +77,22 @@ window.__ModuleLoader__.load({
         copy: 'Copy', copied: 'Copied', card: 'Share card', open: 'Open radar',
         empty: 'No results yet. Click Scan to get recommendations for this project.',
         scanning: 'Scanning project and ranking plugins…', noResults: 'No matches. Try relaxing the filters.',
-        fail: 'Scan failed', lang: 'Lang', limit: 'Count'
+        fail: 'Scan failed', lang: 'Lang', limit: 'Count', compact: 'Compact', detailed: 'Detailed',
+        close: 'Close', copiedToast: 'Copied to clipboard',
+        excludedExp: 'Experimental', excludedUnverified: 'Unverified / unknown risk', excludedSearch: 'Search mismatch', excludedInstalled: 'Installed'
       }
     };
     const tr = (lang, key) => (TEXT[lang] || TEXT.zh)[key] || TEXT.en[key] || key;
     const fmtStars = n => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n || 0);
+    const STORE_KEY = 'dsh-radar:prefs:v1';
+    function loadPrefs() {
+      try { return JSON.parse(globalThis.localStorage ? globalThis.localStorage.getItem(STORE_KEY) : 'null') || {}; }
+      catch { return {}; }
+    }
+    function savePrefs(value) {
+      try { if (globalThis.localStorage) globalThis.localStorage.setItem(STORE_KEY, JSON.stringify(value)); }
+      catch { /* storage may be unavailable in restricted contexts */ }
+    }
 
     function resolveUiLang(selected) {
       if (selected === 'zh' || selected === 'en') return selected
@@ -91,6 +110,7 @@ window.__ModuleLoader__.load({
       if (state.experimental) line += ' --experimental';
       if (state.unverified) line += ' --unverified';
       if (state.installed) line += ' --include-installed';
+      if (state.compact) line += ' --compact';
       return line;
     }
 
@@ -118,22 +138,36 @@ window.__ModuleLoader__.load({
 
     function RadarDock(props) {
       const { sessionId, remote } = props;
+      const prefs = loadPrefs();
       const [open, setOpen] = useState(false);
-      const [search, setSearch] = useState('');
-      const [limit, setLimit] = useState('5');
-      const [lang, setLang] = useState('');
-      const [experimental, setExperimental] = useState(false);
-      const [unverified, setUnverified] = useState(false);
-      const [installed, setInstalled] = useState(false);
+      const [search, setSearch] = useState(prefs.search || '');
+      const [limit, setLimit] = useState(String(prefs.limit || '5'));
+      const [lang, setLang] = useState(prefs.lang || '');
+      const [experimental, setExperimental] = useState(Boolean(prefs.experimental));
+      const [unverified, setUnverified] = useState(Boolean(prefs.unverified));
+      const [installed, setInstalled] = useState(Boolean(prefs.installed));
+      const [compact, setCompact] = useState(Boolean(prefs.compact));
       const [report, setReport] = useState(null);
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState('');
       const [copied, setCopied] = useState('');
+      const [showExcluded, setShowExcluded] = useState(false);
       const [started, setStarted] = useState(false);
       const alive = useRef(true);
       useEffect(() => () => { alive.current = false; }, []);
 
-      const state = { search, limit, lang, experimental, unverified, installed };
+      useEffect(() => {
+        savePrefs({ search, limit, lang, experimental, unverified, installed, compact });
+      }, [search, limit, lang, experimental, unverified, installed, compact]);
+
+      useEffect(() => {
+        if (!open) return;
+        const onKey = e => { if (e.key === 'Escape') setOpen(false); };
+        globalThis.addEventListener('keydown', onKey);
+        return () => globalThis.removeEventListener('keydown', onKey);
+      }, [open]);
+
+      const state = { search, limit, lang, experimental, unverified, installed, compact };
       const l = report && report.language === 'en' ? 'en' : 'zh';
       const copy = useCallback(async (value, key) => {
         if (!value) return;
@@ -157,7 +191,7 @@ window.__ModuleLoader__.load({
         } finally {
           if (alive.current) setBusy(false);
         }
-      }, [busy, sessionId, remote, search, limit, lang, experimental, unverified, installed]);
+      }, [busy, sessionId, remote, search, limit, lang, experimental, unverified, installed, compact]);
 
       useEffect(() => {
         if (open && !started && sessionId) {
@@ -184,7 +218,7 @@ window.__ModuleLoader__.load({
               h('span', null, tr(l, 'button')),
               report && report.version ? h('span', { className: 'dsh-radar-ver' }, 'v' + report.version) : null
             ),
-            h('button', { type: 'button', className: 'dsh-radar-icon-btn', title: 'Close', onClick: () => setOpen(false) }, '×')
+            h('button', { type: 'button', className: 'dsh-radar-icon-btn', title: tr(l, 'close'), 'aria-label': tr(l, 'close'), onClick: () => setOpen(false) }, '×')
           ),
           h('div', { className: 'dsh-radar-controls' },
             h('div', { className: 'dsh-radar-row' },
@@ -209,7 +243,12 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dsh-radar-row' },
               h('label', { className: 'dsh-radar-check' }, h('input', { type: 'checkbox', checked: unverified, onChange: e => setUnverified(e.target.checked) }), tr(l, 'unverified')),
               h('label', { className: 'dsh-radar-check' }, h('input', { type: 'checkbox', checked: experimental, onChange: e => setExperimental(e.target.checked) }), tr(l, 'experimental')),
-              h('label', { className: 'dsh-radar-check' }, h('input', { type: 'checkbox', checked: installed, onChange: e => setInstalled(e.target.checked) }), tr(l, 'installed'))
+              h('label', { className: 'dsh-radar-check' }, h('input', { type: 'checkbox', checked: installed, onChange: e => setInstalled(e.target.checked) }), tr(l, 'installed')),
+              h('button', {
+                type: 'button', className: 'dsh-radar-toggle' + (compact ? ' active' : ''),
+                title: compact ? tr(l, 'detailed') : tr(l, 'compact'),
+                onClick: () => setCompact(v => !v)
+              }, compact ? tr(l, 'detailed') : tr(l, 'compact'))
             ),
             error ? h('div', { className: 'dsh-radar-err' }, tr(l, 'fail') + ': ' + error) : null
           ),
@@ -223,11 +262,29 @@ window.__ModuleLoader__.load({
                 report.projectDir ? h('span', { className: 'dsh-radar-chip' }, tr(l, 'project') + ': ' + report.projectDir) : null,
                 (report.dependencies || []).slice(0, 4).map(dep => h('span', { key: dep, className: 'dsh-radar-chip' }, dep)),
                 report.excluded && (report.excluded.experimental + report.excluded.unverified + report.excluded.search > 0)
-                  ? h('span', { className: 'dsh-radar-ver' }, tr(l, 'excluded') + ': ' + (report.excluded.experimental + report.excluded.unverified + report.excluded.search))
+                  ? h('button', {
+                      type: 'button', className: 'dsh-radar-toggle' + (showExcluded ? ' active' : ''),
+                      onClick: () => setShowExcluded(v => !v)
+                    }, tr(l, 'excluded') + ': ' + (report.excluded.experimental + report.excluded.unverified + report.excluded.search))
                   : null
               ),
+              showExcluded && report.excluded ? h('div', { className: 'dsh-radar-excluded-detail' },
+                tr(l, 'excludedExp') + ': ' + (report.excluded.experimental || 0) + ' · ' +
+                tr(l, 'excludedUnverified') + ': ' + (report.excluded.unverified || 0) + ' · ' +
+                tr(l, 'excludedSearch') + ': ' + (report.excluded.search || 0) + ' · ' +
+                tr(l, 'excludedInstalled') + ': ' + (report.excluded.installed || []).length +
+                ((report.excluded.installed || []).length ? ' (' + report.excluded.installed.slice(0, 6).join(', ') + ')' : '')
+              ) : null,
               report.recommendations.length === 0 ? h('div', { className: 'dsh-radar-state' }, tr(l, 'noResults')) : null,
-              report.recommendations.map((item, index) => h('div', { key: item.id || index, className: 'dsh-radar-item' },
+              compact ? report.recommendations.map((item, index) => h('div', { key: item.id || index, className: 'dsh-radar-compact-item' },
+                h('span', { className: 'dsh-radar-rank' }, '#' + (index + 1)),
+                h('a', { className: 'dsh-radar-name', href: item.repo, target: '_blank', rel: 'noopener noreferrer' }, item.name),
+                h('span', { className: 'dsh-radar-compact-why', title: item.why }, item.why),
+                h('button', { type: 'button', className: 'dsh-radar-ghost', onClick: () => void copy(item.install, 'i' + index) },
+                  copied === 'i' + index ? tr(l, 'copied') : tr(l, 'copy')
+                )
+              )) : null,
+              !compact ? report.recommendations.map((item, index) => h('div', { key: item.id || index, className: 'dsh-radar-item' },
                 h('div', { className: 'dsh-radar-item-head' },
                   h('span', { className: 'dsh-radar-rank' }, '#' + (index + 1)),
                   h('a', { className: 'dsh-radar-name', href: item.repo, target: '_blank', rel: 'noopener noreferrer' }, item.name),
@@ -251,10 +308,11 @@ window.__ModuleLoader__.load({
                     copied === 'i' + index ? tr(l, 'copied') : tr(l, 'copy')
                   )
                 )
-              ))
+              )) : null
             ) : null
           ),
           h('div', { className: 'dsh-radar-foot' },
+            copied ? h('span', { className: 'dsh-radar-toast' }, tr(l, 'copiedToast')) : null,
             h('span', null,
               report && report.cardPath
                 ? h('span', null, tr(l, 'card') + ': ' + report.cardPath.split('/').pop() + '  ',
