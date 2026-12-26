@@ -18,9 +18,15 @@ DeepSeek Harness 的插件数量已经很多。真正的问题不是“有没有
 dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
-也可以下载 release 压缩包后执行 `dsh plugin add ./dsh-radar-0.2.1.tgz`。该 bundle 没有构建脚本，不需要配置 `allowBuilds`。
+也可以下载 release 压缩包后执行 `dsh plugin add ./dsh-radar-0.3.0.tgz`。该 bundle 没有构建脚本，不需要配置 `allowBuilds`。
 
 ## 使用
+
+### 可视化面板（v0.3.0）
+
+输入框下方的扩展坞里会出现 **插件雷达 / Plugin Radar** 按钮。点开即可扫描当前会话的工作区，并以卡片形式查看每条推荐：理由、核验/风险/stars 标签、命中信号、安装命令一键复制，另有搜索、数量（1–10）、语言切换、筛选开关与分享卡片路径。面板与命令行、智能体工具复用同一个 `/radar` 命令，不会自动安装任何插件。
+
+### 命令与工具
 
 在任意会话中输入 `/radar`，或让智能体调用 `radar_recommend`。
 
@@ -36,9 +42,9 @@ dsh plugin add github:hdxz-nb/dsh-radar
 - `search` — 按名称、仓库、理由或标签过滤目录后再排序
 - `cardPath` — 自定义 SVG 卡片输出路径（自动创建父目录）
 - `explain` — 输出每条推荐的命中标签、依赖、文件信号与评分拆解
-- `format` — `markdown`、`json` 或 `text`；`json` 返回结构化报告，含 `version`、`query`、`evidence`、`excluded` 统计、`installCommands`、`cardPath` 与逐条 `scoreBreakdown`
+- `format` — `markdown`、`json` 或 `text`；`json` 返回结构化报告，含 `version`、`query`、`stack`、`scanRoot`、`projectDir`、`evidence`、`excluded` 统计、`installCommands`、`cardPath` 与逐条 `scoreBreakdown`
 
-命令形式支持参数：`/radar --lang zh --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`，也可以跟一个绝对工作区路径。命令默认输出易读的纯文本列表，需要表格时用 `--format markdown`，需要结构化数据时用 `--format json`。
+命令形式支持参数：`/radar --lang zh --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`，也可以跟一个绝对工作区路径。命令默认输出易读的纯文本列表，需要表格时用 `--format markdown`，需要结构化数据时用 `--format json`，可视化面板使用单行 JSON 的 `--format ui`。
 
 返回内容包括：
 
@@ -72,7 +78,7 @@ SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Down
 
 ## 项目状态
 
-当前版本为 0.2.1：58 条目录（44 条 GitHub API 已核验）、加权信号识别、强证据门槛、分类上限、可解释评分、JSON 输出、嵌套项目识别与 CI 校验。
+当前版本为 0.3.0：58 条目录（44 条 GitHub API 已核验）、加权信号识别、强证据门槛、分类上限、可解释评分、JSON 输出、嵌套项目识别、composer dock 可视化面板与 CI 校验。
 
 仓库地址：https://github.com/hdxz-nb/dsh-radar
 

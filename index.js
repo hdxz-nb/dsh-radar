@@ -3,7 +3,7 @@ import { homedir, platform } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
-const VERSION = '0.2.1'
+const VERSION = '0.3.0'
 const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))
 const KNOWN_TAGS = new Set(CATALOG.flatMap(item => item.stacks || []).filter(tag => tag !== 'all'))
 const DEFAULT_LIMIT = 5
@@ -765,6 +765,8 @@ export function apply(ctx) {
         language,
         query: opts.search || '',
         stack: result.tags,
+        scanRoot: result.scanRoot,
+        projectDir: renderOpts.projectDir,
         dependencies: result.deps,
         evidence: result.evidence,
         excluded: result.excluded,
@@ -772,7 +774,7 @@ export function apply(ctx) {
         installCommands: recommendations.map(item => item.install),
         recommendations
       }
-      const format = opts.format === 'json' || opts.format === 'text' ? opts.format : 'markdown'
+      const format = ['json', 'text', 'ui'].includes(opts.format) ? opts.format : 'markdown'
       return {
         stack: result.tags,
         dependencies: result.deps,
@@ -792,14 +794,14 @@ export function apply(ctx) {
     const offCommand = ctx.commands.register({
       name: 'radar',
       description: '按项目技术栈推荐 DSH 插件并生成分享卡片。',
-      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--search 关键词；--card-path 路径；--compact；--no-card；--experimental；--unverified；--include-installed；--explain；--format json|markdown|text（默认 text）' },
+      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--search 关键词；--card-path 路径；--compact；--no-card；--experimental；--unverified；--include-installed；--explain；--format json|markdown|text|ui（默认 text；ui 为单行 JSON 供可视化界面使用）' },
       handler(invocation) {
         try {
           const raw = String(invocation.rawInput || '')
           const opts = {}
           const limitMatch = /--limit\s+(\d+)/i.exec(raw)
           if (limitMatch) opts.limit = Number(limitMatch[1])
-          const formatMatch = /--format\s+(json|text|markdown)/i.exec(raw)
+          const formatMatch = /--format\s+(json|text|markdown|ui)/i.exec(raw)
           if (formatMatch) opts.format = formatMatch[1].toLowerCase()
           const searchMatch = /--search\s+(['"]?)(.+?)\1(?=\s+--|\s*$)/i.exec(raw)
           if (searchMatch) opts.search = searchMatch[2].trim()
@@ -822,7 +824,9 @@ export function apply(ctx) {
           if (/--explain/i.test(raw)) opts.explain = true
           if (!opts.format) opts.format = 'text'
           const value = build(invocation.agent, path, opts)
-          const text = value.format === 'json' ? value.json : value.format === 'markdown' ? value.markdown : value.text
+          const text = value.format === 'ui'
+            ? value.json.replace(/\s+/g, ' ')
+            : value.format === 'json' ? value.json : value.format === 'markdown' ? value.markdown : value.text
           return { kind: 'success', text }
         } catch (error) {
           return { kind: 'error', text: 'radar: ' + (error && error.message ? error.message : String(error)) }

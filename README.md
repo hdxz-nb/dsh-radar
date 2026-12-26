@@ -16,9 +16,15 @@ Requires DSH `^0.3.0-rc.3`.
 dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
-Or download a release tarball and run `dsh plugin add ./dsh-radar-0.2.1.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.
+Or download a release tarball and run `dsh plugin add ./dsh-radar-0.3.0.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.
 
 ## Use
+
+### Visual panel (v0.3.0)
+
+Click **Plugin Radar / 插件雷达** in the composer dock below the input box. The panel scans the current session workspace and shows one card per pick with the reason, verified/risk/stars badges, matched signals, a one-click copy install command, search, result count (1–10), language toggle, filter switches and the share-card path. It calls the same `/radar` command as the CLI and the agent tool; nothing is installed automatically.
+
+### Command and tool
 
 In any session:
 
@@ -38,9 +44,9 @@ Or let the agent call `radar_recommend`. Available options:
 - `search` — filter the catalog by name, repo, reason or tags before ranking
 - `cardPath` — write the SVG card to a custom path (parent directories are created)
 - `explain` — include matched tags, dependencies, file signals and score breakdown for each pick
-- `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `version`, `query`, `evidence`, `excluded` counts, `installCommands`, `cardPath` and per-plugin `scoreBreakdown`
+- `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `version`, `query`, `stack`, `scanRoot`, `projectDir`, `evidence`, `excluded` counts, `installCommands`, `cardPath` and per-plugin `scoreBreakdown`
 
-The command form accepts flags: `/radar --lang en --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`, or an absolute workspace path. Command output defaults to readable plain text (`--format markdown` for the table, `--format json` for structured data).
+The command form accepts flags: `/radar --lang en --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`, or an absolute workspace path. Command output defaults to readable plain text (`--format markdown` for the table, `--format json` for structured data, `--format ui` for compact single-line JSON used by the visual panel).
 
 Both paths return markdown and plain text. When cards are enabled they are written to:
 
