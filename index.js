@@ -230,12 +230,14 @@ function readDependencies(root) {
       for (const dep of parsers[kind](text)) out.add(dep)
     }
   }
-  // Monorepo workspace manifests: up to four nested package.json files.
-  for (const group of ['apps', 'packages']) {
-    for (const entry of boundedEntries(join(root, group)).slice(0, 4)) {
-      if (!entry.isDirectory()) continue
-      const text = safeText(join(root, group, entry.name, 'package.json'), 100000)
-      if (text) for (const dep of parsePackageDependencies(text)) out.add(dep)
+  // Monorepo workspace members: read declared globs (pnpm-workspace.yaml /
+  // package.json workspaces) and fall back to conventional apps/* packages/*.
+  for (const dir of workspaceDirs(root)) {
+    for (const [kind, files] of Object.entries(DEPENDENCY_FILES)) {
+      const text = files.map(name => safeText(join(dir, name), 100000)).find(Boolean)
+      if (!text) continue
+      const parser = { node: parsePackageDependencies, python: parsePyDependencies, go: parseGoDependencies, rust: parseRustDependencies }[kind]
+      if (parser) for (const dep of parser(text)) out.add(dep)
     }
   }
   const deps = [...out]
@@ -245,6 +247,82 @@ function readDependencies(root) {
     return ta - tb || a.localeCompare(b)
   })
   return deps.slice(0, MAX_DEPENDENCIES)
+}
+
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'target', 'vendor', 'coverage', '__pycache__', '.git', '.next', '.venv'])
+
+function isProjectDir(name) {
+  return !name.startsWith('.') && !SKIP_DIRS.has(name.toLowerCase())
+}
+
+function expandWorkspaceGlob(root, pattern, results) {
+  const clean = String(pattern || '').trim().replace(/^\.\//, '').replace(/\/$/, '')
+  if (!clean || clean.startsWith('!')) return
+  const parts = clean.split('/')
+  let current = [root]
+  for (let i = 0; i < parts.length && results.size < 16; i++) {
+    const part = parts[i]
+    const next = []
+    for (const dir of current) {
+      let entries
+      try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
+      const matched = entries.filter(entry => entry.isDirectory() && isProjectDir(entry.name) &&
+        (part === '*' || part === '**' || entry.name.toLowerCase() === part.toLowerCase()))
+      for (const entry of matched) {
+        const full = join(dir, entry.name)
+        if (i === parts.length - 1) results.add(full)
+        else if (part === '**' && i < parts.length - 2) next.push(full, join(full, entry.name))
+        else next.push(full)
+      }
+    }
+    current = next
+  }
+}
+
+function workspaceGlobs(root) {
+  const globs = []
+  const yaml = safeText(join(root, 'pnpm-workspace.yaml'), 100000)
+  for (const line of yaml.split(/\r?\n/)) {
+    const match = line.match(/^\s*-\s+['"]?([^'"#\r\n]+)['"]?/)
+    if (match) globs.push(match[1].trim())
+  }
+  const pkg = safeText(join(root, 'package.json'), 200000)
+  if (pkg) {
+    try {
+      const parsed = JSON.parse(pkg)
+      const list = Array.isArray(parsed.workspaces) ? parsed.workspaces
+        : (parsed.workspaces && Array.isArray(parsed.workspaces.packages) ? parsed.workspaces.packages : [])
+      for (const item of list) if (typeof item === 'string') globs.push(item)
+    } catch {
+      // Ignore malformed package.json; other signals still apply.
+    }
+  }
+  return globs
+}
+
+function workspaceDirs(root) {
+  const found = new Set()
+  for (const glob of workspaceGlobs(root)) expandWorkspaceGlob(root, glob, found)
+  if (!found.size) for (const pattern of ['apps/*', 'packages/*']) expandWorkspaceGlob(root, pattern, found)
+  return [...found].slice(0, 16)
+}
+
+function hasWorkspaceConfig(root) {
+  if (safeText(join(root, 'pnpm-workspace.yaml'), 100000)) return true
+  if (safeText(join(root, 'lerna.json'), 100000)) return true
+  if (safeText(join(root, 'nx.json'), 100000)) return true
+  if (safeText(join(root, 'turbo.json'), 100000)) return true
+  if (safeText(join(root, 'rush.json'), 100000)) return true
+  const pkg = safeText(join(root, 'package.json'), 200000)
+  if (pkg) {
+    try {
+      const parsed = JSON.parse(pkg)
+      if (parsed.workspaces) return true
+    } catch {
+      // Ignore malformed package.json.
+    }
+  }
+  return false
 }
 
 function tagStrength(tag, evidence) {
@@ -434,19 +512,40 @@ const PROJECT_MANIFESTS = new Set([
   'package.json', 'pyproject.toml', 'requirements.txt', 'pipfile', 'setup.py',
   'go.mod', 'cargo.toml', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'dockerfile', 'compose.yaml'
 ])
+const MANIFEST_WEIGHT = {
+  'package.json': 3, 'pyproject.toml': 3, 'go.mod': 3, 'cargo.toml': 3,
+  'pom.xml': 3, 'build.gradle': 3, 'build.gradle.kts': 3,
+  'requirements.txt': 2, 'pipfile': 2, 'setup.py': 2, 'dockerfile': 2, 'compose.yaml': 2
+}
 
 function findNestedProject(root) {
   try {
-    const children = readdirSync(root, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules')
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .slice(0, 10)
-    for (const child of children) {
-      const dir = join(root, child.name)
+    if (hasWorkspaceConfig(root)) return null
+    const queue = [{ dir: root, depth: 0 }]
+    let best = null
+    let visited = 0
+    while (queue.length && visited < 40) {
+      const current = queue.shift()
       let entries
-      try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
-      if (entries.some(entry => entry.isFile() && PROJECT_MANIFESTS.has(entry.name.toLowerCase()))) return dir
+      try { entries = readdirSync(current.dir, { withFileTypes: true }) } catch { continue }
+      const dirs = entries.filter(entry => entry.isDirectory() && isProjectDir(entry.name))
+        .sort((a, b) => a.name.localeCompare(b.name))
+      for (const entry of dirs) {
+        if (++visited > 40) break
+        const dir = join(current.dir, entry.name)
+        let childFiles
+        try { childFiles = readdirSync(dir, { withFileTypes: true }) } catch { continue }
+        const score = childFiles.reduce((sum, file) => {
+          if (!file.isFile()) return sum
+          return sum + (MANIFEST_WEIGHT[file.name.toLowerCase()] || (PROJECT_MANIFESTS.has(file.name.toLowerCase()) ? 1 : 0))
+        }, 0)
+        if (score >= 2 && (!best || score > best.score || (score === best.score && current.depth < best.depth))) {
+          best = { dir, score, depth: current.depth + 1 }
+        }
+        if (current.depth + 1 < MAX_DEPTH) queue.push({ dir, depth: current.depth + 1 })
+      }
     }
+    return best ? best.dir : null
   } catch {
     // Unreadable root: stay with the original scan root.
   }

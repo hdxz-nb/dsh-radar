@@ -341,6 +341,27 @@ assert.match(clientSrc, /h\('style', \{ 'data-dsh-radar': '1' \}, CSS\)/)
 assert.match(clientSrc, /resolveUiLang/)
 assert.match(clientSrc, /navigator\.language/)
 
+// v0.3.1: workspace glob aggregation and depth-2 nested project detection
+const wsRoot = mkdtempSync(join(tmpdir(), 'dsh-ws-'))
+mkdirSync(join(wsRoot, 'apps', 'web'), { recursive: true })
+mkdirSync(join(wsRoot, 'packages', 'api'), { recursive: true })
+writeFileSync(join(wsRoot, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n  - 'packages/*'\n")
+writeFileSync(join(wsRoot, 'apps', 'web', 'package.json'), JSON.stringify({ dependencies: { react: '^18.0.0' } }))
+writeFileSync(join(wsRoot, 'packages', 'api', 'package.json'), JSON.stringify({ dependencies: { fastify: '^4.0.0' } }))
+probeRoot = wsRoot
+const ws = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(ws.dependencies.includes('react') && ws.dependencies.includes('fastify'))
+assert.ok(ws.stack.includes('react'))
+assert.equal(JSON.parse(ws.json).projectDir, '')
+
+const deepRoot = mkdtempSync(join(tmpdir(), 'dsh-deep-'))
+mkdirSync(join(deepRoot, 'services', 'api'), { recursive: true })
+writeFileSync(join(deepRoot, 'services', 'api', 'requirements.txt'), 'fastapi\n')
+probeRoot = deepRoot
+const deep = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(deep.stack.includes('python') && deep.dependencies.includes('fastapi'))
+assert.equal(JSON.parse(deep.json).projectDir, 'api')
+
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
 console.log('probe ok: all checks passed')
