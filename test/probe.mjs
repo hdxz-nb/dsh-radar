@@ -4,6 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, inject } from '../index.js'
 
+// Deterministic installed-plugin fixture so tests behave identically in CI and locally
+const profileFixture = mkdtempSync(join(tmpdir(), 'dsh-radar-profile-'))
+writeFileSync(join(profileFixture, 'cordis.patch.yml'), "- insert:\n    - id: dsh-context\n      name: dsh-context\n")
+process.env.DSH_PROFILE_DIR = profileFixture
+
 assert.deepEqual(inject, ['commands', 'tools', 'workingDirectory'])
 
 let command
