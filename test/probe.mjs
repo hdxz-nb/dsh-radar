@@ -71,10 +71,15 @@ assert.doesNotMatch(deduped.markdown, /dsh-context/)
 if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR
 else process.env.DSH_PROFILE_DIR = previousProfile
 
-// command flags
+// command flags (command output defaults to readable plain text, not raw markdown)
 const flagged = command.handler({ agent, rawInput: '--lang zh --compact --no-card', attachments: [], signal })
 assert.equal(flagged.kind, 'success')
-assert.match(flagged.text, /^栈:/)
+assert.match(flagged.text, /^技术栈:/)
+assert.doesNotMatch(flagged.text, /\|---/)
+const flaggedMd = command.handler({ agent, rawInput: '--lang zh --compact --no-card --format markdown', attachments: [], signal })
+assert.equal(flaggedMd.kind, 'success')
+assert.match(flaggedMd.text, /^栈:/)
+assert.match(flagged.text, /1\. .+ — /)
 
 // an existing file path must not override the workspace root
 const repoDir = new URL('../', import.meta.url).pathname
@@ -104,9 +109,12 @@ const three = await tool.execute({ limit: 3, card: false }, { agent, signal })
 assert.equal(new Set(three.recommendations.map(x => categoryOf(x.name))).size, 3)
 
 // command flags and dynamic SVG height
-const cmdFlags = command.handler({ agent, rawInput: '--limit 3 --experimental --unverified --no-card --lang zh', attachments: [], signal })
+const cmdFlags = command.handler({ agent, rawInput: '--limit 3 --experimental --unverified --no-card --lang zh --format markdown', attachments: [], signal })
 assert.equal(cmdFlags.kind, 'success')
 assert.equal(cmdFlags.text.split('\n').filter(l => /^\| \d+ \|/.test(l)).length, 3)
+const cmdText = command.handler({ agent, rawInput: '--limit 3 --experimental --unverified --no-card --lang zh', attachments: [], signal })
+assert.equal(cmdText.kind, 'success')
+assert.equal(cmdText.text.split('\n').filter(l => /^\d+\. /.test(l)).length, 3)
 const ten = await tool.execute({ limit: 10 }, { agent, signal })
 const svg = readFileSync(ten.cardPath, 'utf8')
 const height = Number(/height="(\d+)"/.exec(svg)[1])
@@ -216,7 +224,9 @@ assert.equal(cmdJson.kind, 'success')
 assert.equal(JSON.parse(cmdJson.text).recommendations.length, 2)
 const cmdExplain = command.handler({ agent, rawInput: '--lang zh --explain --no-card', attachments: [], signal })
 assert.equal(cmdExplain.kind, 'success')
-assert.match(cmdExplain.text, /匹配信号/)
+assert.match(cmdExplain.text, /信号: /)
+const cmdExplainMd = command.handler({ agent, rawInput: '--lang zh --explain --no-card --format markdown', attachments: [], signal })
+assert.match(cmdExplainMd.text, /匹配信号/)
 const repoDir2 = new URL('../', import.meta.url).pathname
 const pathText = command.handler({ agent, rawInput: repoDir2 + ' --format text --no-card', attachments: [], signal })
 assert.equal(pathText.kind, 'success')
@@ -279,7 +289,7 @@ assert.match(found.markdown, /分享卡片|Card:/)
 assert.ok(found.recommendations[0].scoreBreakdown)
 assert.equal(typeof found.recommendations[0].scoreBreakdown.evidenceBonus, 'number')
 const parsedV2 = JSON.parse(found.json)
-assert.equal(parsedV2.version, '0.2.0')
+assert.equal(parsedV2.version, '0.2.1')
 assert.equal(parsedV2.query, 'SQL')
 assert.equal(parsedV2.cardPath, found.cardPath)
 const customDir = mkdtempSync(join(tmpdir(), 'dsh-card-'))
@@ -301,6 +311,18 @@ assert.deepEqual(guarded.dependencies, ['fastapi'])
 probeRoot = stackRoot({ 'package.json': '{ invalid json', 'go.mod': 'require (\n  github.com/gin-gonic/gin v1.9.0\n)\n', 'Cargo.toml': '[dependencies]\nserde = "1"\n' })
 const malformed = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.ok(malformed.stack.includes('go') && malformed.stack.includes('rust'))
+
+// v0.2.1: nested project fallback when the workspace root has no project signals
+const parentDir = mkdtempSync(join(tmpdir(), 'dsh-parent-'))
+mkdirSync(join(parentDir, 'my-app'), { recursive: true })
+writeFileSync(join(parentDir, 'my-app', 'package.json'), JSON.stringify({ dependencies: { react: '^18.0.0' } }))
+probeRoot = parentDir
+const nested = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(nested.stack.includes('react'))
+assert.ok(nested.stack.includes('node'))
+assert.match(JSON.parse(nested.json).evidence.react.join(' '), /dep:react/)
+const nestedCmd = command.handler({ agent, rawInput: '--lang zh --no-card', attachments: [], signal })
+assert.match(nestedCmd.text, /项目目录: my-app/)
 
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)

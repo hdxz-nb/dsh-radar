@@ -18,7 +18,7 @@ DeepSeek Harness 的插件数量已经很多。真正的问题不是“有没有
 dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
-也可以下载 release 压缩包后执行 `dsh plugin add ./dsh-radar-0.2.0.tgz`。该 bundle 没有构建脚本，不需要配置 `allowBuilds`。
+也可以下载 release 压缩包后执行 `dsh plugin add ./dsh-radar-0.2.1.tgz`。该 bundle 没有构建脚本，不需要配置 `allowBuilds`。
 
 ## 使用
 
@@ -38,7 +38,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 - `explain` — 输出每条推荐的命中标签、依赖、文件信号与评分拆解
 - `format` — `markdown`、`json` 或 `text`；`json` 返回结构化报告，含 `version`、`query`、`evidence`、`excluded` 统计、`installCommands`、`cardPath` 与逐条 `scoreBreakdown`
 
-命令形式支持参数：`/radar --lang zh --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`，也可以跟一个绝对工作区路径。
+命令形式支持参数：`/radar --lang zh --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`，也可以跟一个绝对工作区路径。命令默认输出易读的纯文本列表，需要表格时用 `--format markdown`，需要结构化数据时用 `--format json`。
 
 返回内容包括：
 
@@ -52,7 +52,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 
 依赖从 `package.json`（含 monorepo 的 `apps/*` 与 `packages/*`）、`requirements.txt` / `pyproject.toml`（PEP 621 与 Poetry）/ `Pipfile` / `setup.py`、`go.mod` 和 `Cargo.toml`（含 `[dependencies.<name>]` 表）逐文件独立提取真实依赖名，映射为 20+ 个细粒度技术栈标签，如 `react`、`docker`、`kubernetes`、`database`、`docs`、`test`、`browser`、`security`、`terminal`；最多展示 12 个识别到的依赖名，方便核对雷达到底读了什么；同时识别锁文件、`tsconfig.json`、Python / Go / Rust / Java 项目文件、Docker / Kubernetes / SQL / MkDocs 配置、`.git`、`tests` 与 `docs` 目录，以及 `AGENTS.md`、`CLAUDE.md`、`README.md` 的开头部分。
 
-每个信号按强度加权（`dep` 3、`file`/`dir` 2、`ext`/`os` 1、`doc` 0.5），只有强信号（依赖、文件、目录或后缀）才能让插件进入 tier 1，因此 README 里随口提到某个框架不会劫持排名。最终排序综合标签匹配度、证据强度、stars、核验状态与风险，并限制每个分类最多 2 条，避免单一分类霸榜；符号链接文件不会被读取。所有读取都有字节上限，且只发生在本地。
+如果工作区根目录没有项目信号，雷达会向下检查一层子目录中的项目清单，并在结果里标明 `项目目录`。每个信号按强度加权（`dep` 3、`file`/`dir` 2、`ext`/`os` 1、`doc` 0.5），只有强信号（依赖、文件、目录或后缀）才能让插件进入 tier 1，因此 README 里随口提到某个框架不会劫持排名。最终排序综合标签匹配度、证据强度、stars、核验状态与风险，并限制每个分类最多 2 条，避免单一分类霸榜；符号链接文件不会被读取。所有读取都有字节上限，且只发生在本地。
 
 SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Downloads 目录不可写，工具会返回推荐结果而不生成卡片，不会整体失败。
 
@@ -72,7 +72,7 @@ SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Down
 
 ## 项目状态
 
-当前版本为 0.2.0：58 条目录（44 条 GitHub API 已核验）、加权信号识别、强证据门槛、分类上限、可解释评分、JSON 输出与 CI 校验。
+当前版本为 0.2.1：58 条目录（44 条 GitHub API 已核验）、加权信号识别、强证据门槛、分类上限、可解释评分、JSON 输出、嵌套项目识别与 CI 校验。
 
 仓库地址：https://github.com/hdxz-nb/dsh-radar
 

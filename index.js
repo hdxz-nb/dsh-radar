@@ -1,9 +1,9 @@
 import { lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
-const VERSION = '0.2.0'
+const VERSION = '0.2.1'
 const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))
 const KNOWN_TAGS = new Set(CATALOG.flatMap(item => item.stacks || []).filter(tag => tag !== 'all'))
 const DEFAULT_LIMIT = 5
@@ -430,10 +430,46 @@ function matchesQuery(item, query) {
     .some(field => String(field || '').toLowerCase().includes(needle))
 }
 
+const PROJECT_MANIFESTS = new Set([
+  'package.json', 'pyproject.toml', 'requirements.txt', 'pipfile', 'setup.py',
+  'go.mod', 'cargo.toml', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'dockerfile', 'compose.yaml'
+])
+
+function findNestedProject(root) {
+  try {
+    const children = readdirSync(root, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules')
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 10)
+    for (const child of children) {
+      const dir = join(root, child.name)
+      let entries
+      try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
+      if (entries.some(entry => entry.isFile() && PROJECT_MANIFESTS.has(entry.name.toLowerCase()))) return dir
+    }
+  } catch {
+    // Unreadable root: stay with the original scan root.
+  }
+  return null
+}
+
 function recommend(root, limit, options) {
   const opts = options || {}
-  const deps = readDependencies(root)
-  const detected = detectStack(root, deps)
+  let scanRoot = root
+  let deps = readDependencies(scanRoot)
+  let detected = detectStack(scanRoot, deps)
+  if (detected.tags.length === 1 && detected.tags[0] === 'general') {
+    const nested = findNestedProject(root)
+    if (nested) {
+      const nestedDeps = readDependencies(nested)
+      const nestedDetected = detectStack(nested, nestedDeps)
+      if (nestedDetected.tags[0] !== 'general' || nestedDetected.tags.length > 1) {
+        scanRoot = nested
+        deps = nestedDeps
+        detected = nestedDetected
+      }
+    }
+  }
   const tags = detected.tags
   const evidence = detected.evidence
   const strengths = detected.strengths
@@ -469,7 +505,7 @@ function recommend(root, limit, options) {
     if (picked.length === count) break
     if (!picked.includes(entry)) picked.push(entry)
   }
-  return { tags, deps, evidence, strengths, excluded, ranked: picked, items: picked.map(entry => entry.item) }
+  return { tags, deps, evidence, strengths, excluded, ranked: picked, items: picked.map(entry => entry.item), scanRoot }
 }
 
 function resolveLanguage(language) {
@@ -561,6 +597,7 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
     '',
     label(language, '识别的技术栈', 'Detected stack') + ': ' + tags.join(', ')
   ]
+  if (opts.projectDir) lines.push(label(language, '项目目录', 'Project') + ': ' + opts.projectDir)
   if (depLine) lines.push('', depLine)
   lines.push(
     '',
@@ -590,11 +627,15 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
 function renderText(tags, items, language, deps, options) {
   const opts = options || {}
   const lines = [label(language, '技术栈', 'Stack') + ': ' + tags.join(', ')]
+  if (opts.projectDir) lines.push(label(language, '项目目录', 'Project') + ': ' + opts.projectDir)
   if (deps && deps.length) lines.push(label(language, '依赖', 'Dependencies') + ': ' + deps.join(', '))
   lines.push('')
   items.forEach((item, index) => {
-    lines.push((index + 1) + '. ' + item.name)
-    lines.push('   ' + reasonFor(item, language))
+    if (opts.compact) {
+      lines.push((index + 1) + '. ' + item.name + ' — ' + reasonFor(item, language))
+      return
+    }
+    lines.push((index + 1) + '. ' + item.name + ' — ' + reasonFor(item, language))
     if (opts.explain && opts.ranked && opts.ranked[index]) {
       lines.push('   ' + label(language, '信号', 'Signals') + ': ' + signalLine(opts.ranked[index], language))
     }
@@ -605,7 +646,7 @@ function renderText(tags, items, language, deps, options) {
   const filterLine = excludedLine(opts.excluded, language)
   if (filterLine) lines.push(filterLine, '')
   if (opts.cardPath) lines.push(label(language, '分享卡片', 'Card') + ': ' + opts.cardPath, '')
-  lines.push(REPO_URL)
+  lines.push(label(language, '不会自动安装。安装前请查看插件源码。', 'No automatic install. Review the source before adding a plugin.'), '', 'dsh-radar: ' + REPO_URL)
   return lines.join('\n')
 }
 
@@ -688,7 +729,8 @@ export function apply(ctx) {
       const renderOpts = {
         explain: Boolean(opts.explain),
         ranked: result.ranked,
-        excluded: result.excluded
+        excluded: result.excluded,
+        projectDir: result.scanRoot !== root ? basename(result.scanRoot) : ''
       }
       const cardPath = writeCard(result.tags, result.items, language, opts.card, result.deps, opts.cardPath)
       renderOpts.cardPath = cardPath
@@ -750,7 +792,7 @@ export function apply(ctx) {
     const offCommand = ctx.commands.register({
       name: 'radar',
       description: '按项目技术栈推荐 DSH 插件并生成分享卡片。',
-      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--search 关键词；--card-path 路径；--compact；--no-card；--experimental；--unverified；--include-installed；--explain；--format json|text|markdown' },
+      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--search 关键词；--card-path 路径；--compact；--no-card；--experimental；--unverified；--include-installed；--explain；--format json|markdown|text（默认 text）' },
       handler(invocation) {
         try {
           const raw = String(invocation.rawInput || '')
@@ -778,8 +820,9 @@ export function apply(ctx) {
           if (/--unverified/i.test(raw)) opts.includeUnverified = true
           if (/--include-installed/i.test(raw)) opts.includeInstalled = true
           if (/--explain/i.test(raw)) opts.explain = true
+          if (!opts.format) opts.format = 'text'
           const value = build(invocation.agent, path, opts)
-          const text = value.format === 'json' ? value.json : value.format === 'text' ? value.text : value.markdown
+          const text = value.format === 'json' ? value.json : value.format === 'markdown' ? value.markdown : value.text
           return { kind: 'success', text }
         } catch (error) {
           return { kind: 'error', text: 'radar: ' + (error && error.message ? error.message : String(error)) }

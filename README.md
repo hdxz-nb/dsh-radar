@@ -16,7 +16,7 @@ Requires DSH `^0.3.0-rc.3`.
 dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
-Or download a release tarball and run `dsh plugin add ./dsh-radar-0.2.0.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.
+Or download a release tarball and run `dsh plugin add ./dsh-radar-0.2.1.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.
 
 ## Use
 
@@ -40,7 +40,7 @@ Or let the agent call `radar_recommend`. Available options:
 - `explain` — include matched tags, dependencies, file signals and score breakdown for each pick
 - `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `version`, `query`, `evidence`, `excluded` counts, `installCommands`, `cardPath` and per-plugin `scoreBreakdown`
 
-The command form accepts flags: `/radar --lang en --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`, or an absolute workspace path.
+The command form accepts flags: `/radar --lang en --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`, or an absolute workspace path. Command output defaults to readable plain text (`--format markdown` for the table, `--format json` for structured data).
 
 Both paths return markdown and plain text. When cards are enabled they are written to:
 
@@ -54,7 +54,7 @@ The card contains the detected stack, the five picks with short reasons, and thi
 
 Project files are parsed rather than guessed: actual dependency names are extracted independently per file from `package.json` (including monorepo `apps/*` and `packages/*`), `requirements.txt` / `pyproject.toml` (PEP 621 and Poetry) / `Pipfile` / `setup.py`, `go.mod`, and `Cargo.toml` (plain and `[dependencies.<name>]` tables), then mapped to 20+ stack tags such as `react`, `docker`, `kubernetes`, `database`, `docs`, `test`, `browser`, `security`, and `terminal`. Up to twelve detected dependency names are shown in the report and share card, so you can see exactly what the radar read.
 
-Each signal is weighted (`dep` 3, `file`/`dir` 2, `ext`/`os` 1, `doc` 0.5). Only strong signals (dependency, file, directory or extension) can promote a plugin to tier 1, so a README that merely mentions a framework cannot hijack the ranking. Ranking combines stack specificity, evidence strength, popularity, verification and risk, with a per-category cap of two so one category cannot monopolize the list. Symlinked files are never followed. All reads are bounded and local.
+If the workspace root has no project signals, the radar looks one level into immediate subdirectories for a project manifest and reports the chosen `Project` directory. Each signal is weighted (`dep` 3, `file`/`dir` 2, `ext`/`os` 1, `doc` 0.5). Only strong signals (dependency, file, directory or extension) can promote a plugin to tier 1, so a README that merely mentions a framework cannot hijack the ranking. Ranking combines stack specificity, evidence strength, popularity, verification and risk, with a per-category cap of two so one category cannot monopolize the list. Symlinked files are never followed. All reads are bounded and local.
 
 The SVG card includes a `<title>` and `<desc>` for screen readers. If the Downloads directory is not writable, the tool returns the recommendation without a card instead of failing.
 
