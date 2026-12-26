@@ -9,21 +9,28 @@ const profileFixture = mkdtempSync(join(tmpdir(), 'dsh-radar-profile-'))
 writeFileSync(join(profileFixture, 'cordis.patch.yml'), "- insert:\n    - id: dsh-context\n      name: dsh-context\n")
 process.env.DSH_PROFILE_DIR = profileFixture
 
-assert.deepEqual(inject, ['commands', 'tools', 'workingDirectory'])
+assert.deepEqual(inject, ['commands', 'tools', 'workingDirectory', 'agents', 'connection'])
 
 let command
 let tool
 let disposed = false
 let probeRoot = process.cwd()
+let registeredRoute = null
+let routeDisposed = false
+const agent = { session: {} }
 const ctx = {
   workingDirectory: { get: () => probeRoot },
   commands: { register: definition => { command = definition; return () => {} } },
   tools: { register: definition => { tool = definition; return () => {} } },
+  agents: { get: id => (id === 'live-session' || !id ? agent : undefined) },
+  connection: { fetch: { register: route => { registeredRoute = route; return () => { routeDisposed = true } } } },
   effect: callback => { const cleanup = callback(); return { dispose: () => { cleanup(); disposed = true } } }
 }
 apply(ctx)
 assert.ok(command && command.name === 'radar')
 assert.ok(tool && tool.name === 'radar_recommend')
+assert.equal(registeredRoute && registeredRoute.path, '/api/dsh-radar/report')
+assert.deepEqual(registeredRoute.methods, ['POST'])
 
 // DSH's tool schema subset requires additionalProperties to be a boolean
 function checkSchemaSubset(schema, path) {
@@ -37,7 +44,6 @@ function checkSchemaSubset(schema, path) {
 checkSchemaSubset(tool.parameters, 'parameters')
 checkSchemaSubset(tool.output.schema, 'output.schema')
 
-const agent = { session: {} }
 const signal = new AbortController().signal
 
 // default call
@@ -303,7 +309,7 @@ assert.match(found.markdown, /分享卡片|Card:/)
 assert.ok(found.recommendations[0].scoreBreakdown)
 assert.equal(typeof found.recommendations[0].scoreBreakdown.evidenceBonus, 'number')
 const parsedV2 = JSON.parse(found.json)
-assert.equal(parsedV2.version, '0.3.0')
+assert.equal(parsedV2.version, '0.4.0')
 assert.equal(parsedV2.query, 'SQL')
 assert.equal(parsedV2.cardPath, found.cardPath)
 const customDir = mkdtempSync(join(tmpdir(), 'dsh-card-'))
@@ -343,14 +349,66 @@ const cmdUi = command.handler({ agent, rawInput: '--format ui --no-card --limit 
 assert.equal(cmdUi.kind, 'success')
 assert.equal(cmdUi.text.includes('\n'), false)
 const uiReport = JSON.parse(cmdUi.text)
-assert.equal(uiReport.version, '0.3.0')
+assert.equal(uiReport.version, '0.4.0')
 assert.equal(uiReport.recommendations.length, 3)
 assert.equal(uiReport.projectDir, 'my-app')
 assert.equal(typeof uiReport.scanRoot, 'string')
+
+// v0.4.0 #1: exact Host fetch route serves the panel without command events in chat
+const commandCallsBefore = command.handler
+let chatCalls = 0
+command.handler = invocation => { chatCalls += 1; return commandCallsBefore(invocation) }
+const routeResponse = await registeredRoute.fetch(new Request('http://localhost/api/dsh-radar/report', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ sessionId: 'live-session', options: { limit: 2, language: 'zh', card: false } })
+}))
+assert.equal(routeResponse.status, 200)
+assert.equal(chatCalls, 0)
+const routePayload = await routeResponse.json()
+assert.equal(routePayload.ok, true)
+assert.equal(routePayload.value.language, 'zh')
+assert.equal(routePayload.value.recommendations.length, 2)
+assert.equal(routePayload.value.version, '0.4.0')
+const deadSession = await registeredRoute.fetch(new Request('http://localhost/api/dsh-radar/report', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ sessionId: 'missing-session', options: {} })
+}))
+assert.equal(deadSession.status, 404)
+assert.equal((await deadSession.json()).ok, false)
+command.handler = commandCallsBefore
+
+// v0.4.0 #2: monorepo workspace members are grouped with distinct stack recommendations
+const monoRoot = stackRoot({
+  'pnpm-workspace.yaml': "packages:\n  - 'apps/*'\n  - 'packages/*'\n",
+  'package.json': JSON.stringify({ name: 'mono-root', private: true }),
+  'apps/web/package.json': JSON.stringify({ dependencies: { react: '^18.0.0', next: '^14.0.0' } }),
+  'packages/api/requirements.txt': 'fastapi>=0.100\npytest\n',
+  'packages/api/main.py': 'from fastapi import FastAPI\n'
+})
+probeRoot = monoRoot
+const mono = await tool.execute({ limit: 5, language: 'zh', card: false }, { agent, signal })
+const monoReport = JSON.parse(mono.json)
+assert.equal(monoReport.groups.length, 2)
+assert.deepEqual(monoReport.groups.map(g => g.dir).sort(), ['apps/web', 'packages/api'])
+const webGroup = monoReport.groups.find(g => g.dir === 'apps/web')
+const apiGroup = monoReport.groups.find(g => g.dir === 'packages/api')
+assert.ok(webGroup.stack.includes('react') && webGroup.stack.includes('frontend'))
+assert.ok(apiGroup.stack.includes('python') && apiGroup.stack.includes('test'))
+assert.equal(webGroup.recommendations.length + apiGroup.recommendations.length, 5)
+assert.notEqual(webGroup.recommendations[0].name, apiGroup.recommendations[0].name)
+assert.match(mono.text, /项目: apps\/web/)
+assert.match(mono.text, /项目: packages\/api/)
+assert.match(mono.markdown, /## 项目: apps\/web/)
+assert.match(clientSource, /api\/dsh-radar\/report/)
+assert.match(clientSource, /dsh-radar-group/)
+assert.doesNotMatch(clientSource, /remote\.commands\.execute/)
+probeRoot = process.cwd()
 const clientSrc = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 assert.match(clientSrc, /window\.__ModuleLoader__\.load/)
 assert.match(clientSrc, /conversation\.composer\.dock/)
-assert.match(clientSrc, /remote\.commands\.execute/)
+assert.match(clientSrc, /api\/dsh-radar\/report/)
 assert.match(clientSrc, /h\('style', \{ 'data-dsh-radar': '1' \}, CSS\)/)
 assert.match(clientSrc, /resolveUiLang/)
 assert.match(clientSrc, /navigator\.language/)

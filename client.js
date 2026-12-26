@@ -55,14 +55,16 @@ window.__ModuleLoader__.load({
       '.dsh-radar-excluded-detail{margin:-4px 0 10px;padding:7px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-secondary,#666);font-size:10.5px;line-height:1.6;}',
       '.dsh-radar-compact-item{display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-layer-2,transparent));margin-bottom:5px;min-width:0;}',
       '.dsh-radar-compact-why{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary,#666);font-size:11px;}',
-      '.dsh-radar-toast{padding:4px 9px;border-radius:7px;background:var(--dsw-alias-button-ghost-active-fill,rgba(128,128,128,.16));color:var(--dsw-alias-label-primary,#222);font-size:10.5px;}'
+      '.dsh-radar-toast{padding:4px 9px;border-radius:7px;background:var(--dsw-alias-button-ghost-active-fill,rgba(128,128,128,.16));color:var(--dsw-alias-label-primary,#222);font-size:10.5px;}',
+      '.dsh-radar-group{margin-bottom:14px;}',
+      '.dsh-radar-group-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px;padding:0 0 5px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));color:var(--dsw-alias-label-primary,#222);font-size:12px;font-weight:600;}'
     ].join('');
 
     const TEXT = {
       zh: {
         button: '插件雷达', scan: '扫描', refresh: '刷新', search: '搜索插件 / 关键词',
         unverified: '含未核验', experimental: '实验性', installed: '含已安装',
-        stack: '技术栈', deps: '依赖', project: '项目目录', excluded: '已排除',
+        stack: '技术栈', deps: '依赖', project: '项目目录', projects: '成员项目', excluded: '已排除',
         copy: '复制', copied: '已复制', card: '分享卡片', open: '打开雷达',
         empty: '还没有扫描结果，点击「扫描」按当前项目技术栈推荐插件。',
         scanning: '正在扫描项目并生成推荐…', noResults: '没有匹配的插件，试试放宽筛选条件。',
@@ -73,7 +75,7 @@ window.__ModuleLoader__.load({
       en: {
         button: 'Plugin Radar', scan: 'Scan', refresh: 'Refresh', search: 'Search plugins / keywords',
         unverified: 'Unverified', experimental: 'Experimental', installed: 'Including installed',
-        stack: 'Stack', deps: 'Deps', project: 'Project', excluded: 'Excluded',
+        stack: 'Stack', deps: 'Deps', project: 'Project', projects: 'Workspace members', excluded: 'Excluded',
         copy: 'Copy', copied: 'Copied', card: 'Share card', open: 'Open radar',
         empty: 'No results yet. Click Scan to get recommendations for this project.',
         scanning: 'Scanning project and ranking plugins…', noResults: 'No matches. Try relaxing the filters.',
@@ -102,27 +104,32 @@ window.__ModuleLoader__.load({
       return /^zh/i.test(nav) ? 'zh' : 'en'
     }
 
-    function buildLine(state) {
-      let line = '/radar --format ui --limit ' + state.limit;
-      line += ' --lang ' + resolveUiLang(state.lang);
-      const q = state.search.trim().replace(/["']/g, '');
-      if (q) line += ' --search "' + q + '"';
-      if (state.experimental) line += ' --experimental';
-      if (state.unverified) line += ' --unverified';
-      if (state.installed) line += ' --include-installed';
-      if (state.compact) line += ' --compact';
-      return line;
+    function buildOptions(state) {
+      return {
+        limit: Number(state.limit) || 5,
+        language: resolveUiLang(state.lang),
+        search: state.search.trim(),
+        includeExperimental: Boolean(state.experimental),
+        includeUnverified: Boolean(state.unverified),
+        includeInstalled: Boolean(state.installed),
+        compact: Boolean(state.compact),
+        card: true
+      };
     }
 
-    async function runRadar(remote, sessionId, line) {
-      if (!remote || !remote.commands || !sessionId) throw new Error('Radar requires an active session');
-      const exec = await remote.commands.execute(sessionId, line, []);
-      const payload = exec && typeof exec === 'object' && 'ok' in exec ? (exec.ok ? exec.value : null) : exec;
-      if (!payload) throw new Error('Radar command returned no result');
-      const result = payload.result || payload;
-      if (result.kind === 'error') throw new Error(String(result.text || 'Radar command failed'));
-      const raw = String(result.text || '');
-      const parsed = JSON.parse(raw);
+    async function runRadar(sessionId, options) {
+      if (!sessionId) throw new Error('Radar requires an active session');
+      const response = await fetch('api/dsh-radar/report', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, options })
+      });
+      const payload = await response.json();
+      if (!response.ok || !payload || !payload.ok) {
+        throw new Error(String((payload && payload.error) || ('HTTP ' + response.status)));
+      }
+      const parsed = payload.value;
       if (!parsed || !Array.isArray(parsed.recommendations)) throw new Error('Invalid radar report');
       return parsed;
     }
@@ -137,7 +144,7 @@ window.__ModuleLoader__.load({
     }
 
     function RadarDock(props) {
-      const { sessionId, remote } = props;
+      const { sessionId } = props;
       const prefs = loadPrefs();
       const [open, setOpen] = useState(false);
       const [search, setSearch] = useState(prefs.search || '');
@@ -169,6 +176,42 @@ window.__ModuleLoader__.load({
 
       const state = { search, limit, lang, experimental, unverified, installed, compact };
       const l = report && report.language === 'en' ? 'en' : 'zh';
+      const groups = report && report.groups && report.groups.length >= 2 ? report.groups : null;
+      const renderItems = (list, keyPrefix) => {
+        if (compact) return list.map((item, index) => h('div', { key: keyPrefix + index, className: 'dsh-radar-compact-item' },
+          h('span', { className: 'dsh-radar-rank' }, '#' + (index + 1)),
+          h('a', { className: 'dsh-radar-name', href: item.repo, target: '_blank', rel: 'noopener noreferrer' }, item.name),
+          h('span', { className: 'dsh-radar-compact-why', title: item.why }, item.why),
+          h('button', { type: 'button', className: 'dsh-radar-ghost', onClick: () => void copy(item.install, keyPrefix + index) },
+            copied === keyPrefix + index ? tr(l, 'copied') : tr(l, 'copy')
+          )
+        ));
+        return list.map((item, index) => h('div', { key: keyPrefix + index, className: 'dsh-radar-item' },
+          h('div', { className: 'dsh-radar-item-head' },
+            h('span', { className: 'dsh-radar-rank' }, '#' + (index + 1)),
+            h('a', { className: 'dsh-radar-name', href: item.repo, target: '_blank', rel: 'noopener noreferrer' }, item.name),
+            h('span', { className: 'dsh-radar-badges' },
+              item.verified ? h('span', { className: 'dsh-radar-badge dsh-radar-badge-ok' }, '✓ Verified') : null,
+              h('span', { className: 'dsh-radar-badge' + (item.risk === 'unknown' || item.risk === 'experimental' ? ' dsh-radar-badge-warn' : '') }, item.risk),
+              item.stars ? h('span', { className: 'dsh-radar-badge' }, '★ ' + fmtStars(item.stars)) : null,
+              item.category ? h('span', { className: 'dsh-radar-badge' }, item.category) : null
+            )
+          ),
+          h('div', { className: 'dsh-radar-why' }, item.why),
+          (item.matchedTags && item.matchedTags.length || item.matchedDeps && item.matchedDeps.length)
+            ? h('div', { className: 'dsh-radar-signals' },
+                (item.matchedTags || []).map(t => h('span', { key: 't' + t, className: 'dsh-radar-chip' }, t)),
+                (item.matchedDeps || []).map(d => h('span', { key: 'd' + d, className: 'dsh-radar-chip' }, d))
+              )
+            : null,
+          h('div', { className: 'dsh-radar-install' },
+            h('code', { className: 'dsh-radar-code', title: item.install }, item.install),
+            h('button', { type: 'button', className: 'dsh-radar-ghost', onClick: () => void copy(item.install, keyPrefix + index) },
+              copied === keyPrefix + index ? tr(l, 'copied') : tr(l, 'copy')
+            )
+          )
+        ));
+      };
       const copy = useCallback(async (value, key) => {
         if (!value) return;
         try {
@@ -184,14 +227,14 @@ window.__ModuleLoader__.load({
         if (busy || !sessionId) return;
         setBusy(true); setError('');
         try {
-          const data = await runRadar(remote, sessionId, buildLine(overrideState || state));
+          const data = await runRadar(sessionId, buildOptions(overrideState || state));
           if (alive.current) setReport(data);
         } catch (err) {
           if (alive.current) setError(String(err && err.message ? err.message : err));
         } finally {
           if (alive.current) setBusy(false);
         }
-      }, [busy, sessionId, remote, search, limit, lang, experimental, unverified, installed, compact]);
+      }, [busy, sessionId, search, limit, lang, experimental, unverified, installed, compact]);
 
       useEffect(() => {
         if (open && !started && sessionId) {
@@ -260,6 +303,7 @@ window.__ModuleLoader__.load({
                 h('span', null, tr(l, 'stack') + ':'),
                 (report.stack || []).map(tag => h('span', { key: tag, className: 'dsh-radar-chip' }, tag)),
                 report.projectDir ? h('span', { className: 'dsh-radar-chip' }, tr(l, 'project') + ': ' + report.projectDir) : null,
+                groups ? h('span', { className: 'dsh-radar-chip' }, tr(l, 'projects') + ': ' + groups.length) : null,
                 (report.dependencies || []).slice(0, 4).map(dep => h('span', { key: dep, className: 'dsh-radar-chip' }, dep)),
                 report.excluded && (report.excluded.experimental + report.excluded.unverified + report.excluded.search > 0)
                   ? h('button', {
@@ -276,39 +320,13 @@ window.__ModuleLoader__.load({
                 ((report.excluded.installed || []).length ? ' (' + report.excluded.installed.slice(0, 6).join(', ') + ')' : '')
               ) : null,
               report.recommendations.length === 0 ? h('div', { className: 'dsh-radar-state' }, tr(l, 'noResults')) : null,
-              compact ? report.recommendations.map((item, index) => h('div', { key: item.id || index, className: 'dsh-radar-compact-item' },
-                h('span', { className: 'dsh-radar-rank' }, '#' + (index + 1)),
-                h('a', { className: 'dsh-radar-name', href: item.repo, target: '_blank', rel: 'noopener noreferrer' }, item.name),
-                h('span', { className: 'dsh-radar-compact-why', title: item.why }, item.why),
-                h('button', { type: 'button', className: 'dsh-radar-ghost', onClick: () => void copy(item.install, 'i' + index) },
-                  copied === 'i' + index ? tr(l, 'copied') : tr(l, 'copy')
-                )
-              )) : null,
-              !compact ? report.recommendations.map((item, index) => h('div', { key: item.id || index, className: 'dsh-radar-item' },
-                h('div', { className: 'dsh-radar-item-head' },
-                  h('span', { className: 'dsh-radar-rank' }, '#' + (index + 1)),
-                  h('a', { className: 'dsh-radar-name', href: item.repo, target: '_blank', rel: 'noopener noreferrer' }, item.name),
-                  h('span', { className: 'dsh-radar-badges' },
-                    item.verified ? h('span', { className: 'dsh-radar-badge dsh-radar-badge-ok' }, '✓ Verified') : null,
-                    h('span', { className: 'dsh-radar-badge' + (item.risk === 'unknown' || item.risk === 'experimental' ? ' dsh-radar-badge-warn' : '') }, item.risk),
-                    item.stars ? h('span', { className: 'dsh-radar-badge' }, '★ ' + fmtStars(item.stars)) : null,
-                    item.category ? h('span', { className: 'dsh-radar-badge' }, item.category) : null
-                  )
+              groups ? groups.map((group, gi) => h('div', { key: group.dir, className: 'dsh-radar-group' },
+                h('div', { className: 'dsh-radar-group-head' },
+                  h('span', null, tr(l, 'project') + ': ' + group.dir),
+                  (group.stack || []).slice(0, 4).map(tag => h('span', { key: tag, className: 'dsh-radar-chip' }, tag))
                 ),
-                h('div', { className: 'dsh-radar-why' }, item.why),
-                (item.matchedTags && item.matchedTags.length || item.matchedDeps && item.matchedDeps.length)
-                  ? h('div', { className: 'dsh-radar-signals' },
-                      (item.matchedTags || []).map(t => h('span', { key: 't' + t, className: 'dsh-radar-chip' }, t)),
-                      (item.matchedDeps || []).map(d => h('span', { key: 'd' + d, className: 'dsh-radar-chip' }, d))
-                    )
-                  : null,
-                h('div', { className: 'dsh-radar-install' },
-                  h('code', { className: 'dsh-radar-code', title: item.install }, item.install),
-                  h('button', { type: 'button', className: 'dsh-radar-ghost', onClick: () => void copy(item.install, 'i' + index) },
-                    copied === 'i' + index ? tr(l, 'copied') : tr(l, 'copy')
-                  )
-                )
-              )) : null
+                renderItems(group.recommendations, 'g' + gi + '-')
+              )) : renderItems(report.recommendations, 'i')
             ) : null
           ),
           h('div', { className: 'dsh-radar-foot' },
@@ -329,11 +347,11 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'remote', 'remote.commands'],
+      inject: ['slots'],
       apply(ctx) {
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register(
           { name: 'conversation.composer.dock', id: 'dsh-radar', order: 100, label: 'Plugin Radar' },
-          props => h(RadarDock, { sessionId: props.sessionId, remote: ctx.remote })
+          props => h(RadarDock, { sessionId: props.sessionId })
         ));
       }
     };

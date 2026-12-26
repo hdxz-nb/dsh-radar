@@ -3,7 +3,8 @@ import { homedir, platform } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
-const VERSION = '0.3.0'
+const VERSION = '0.4.0'
+const REPORT_ROUTE = '/api/dsh-radar/report'
 const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))
 const KNOWN_TAGS = new Set(CATALOG.flatMap(item => item.stacks || []).filter(tag => tag !== 'all'))
 const DEFAULT_LIMIT = 5
@@ -19,7 +20,7 @@ const PRIORITY_NAMES = [
   'security.md', 'pytest.ini', 'vitest.config.ts', 'jest.config.js', 'mkdocs.yml', '.git'
 ]
 
-export const inject = ['commands', 'tools', 'workingDirectory']
+export const inject = ['commands', 'tools', 'workingDirectory', 'agents', 'connection']
 
 function safeText(path, maxBytes) {
   try {
@@ -552,6 +553,89 @@ function findNestedProject(root) {
   return null
 }
 
+const GENERIC_META_CATEGORIES = new Set(['清单', '桌面', '市场', '发现', '预设', 'List', 'Desktop', 'Market', 'Discovery', 'Preset'])
+
+function rankPool(pool, tags, deps, evidence, strengths, installed, opts) {
+  return pool
+    .map(item => ({ item, ...score(item, tags, installed, deps, evidence, strengths, opts.includeInstalled) }))
+    .sort((a, b) => b.tier - a.tier || b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0) || a.item.id.localeCompare(b.item.id))
+}
+
+function pickFromRanked(ranked, count, opts) {
+  const cap = count >= 4 ? 2 : 1
+  const picked = []
+  const used = new Map()
+  for (const entry of ranked) {
+    const cat = String(entry.item.category || '')
+    const categoryCap = entry.tier === 0 && GENERIC_META_CATEGORIES.has(cat) ? 1 : cap
+    if ((used.get(cat) || 0) >= categoryCap) continue
+    picked.push(entry)
+    used.set(cat, (used.get(cat) || 0) + 1)
+    if (picked.length === count) break
+  }
+  for (const entry of ranked) {
+    if (picked.length === count) break
+    if (!picked.includes(entry)) picked.push(entry)
+  }
+  return picked
+}
+
+function readMemberDependencies(dir) {
+  const out = new Set()
+  for (const [kind, files] of Object.entries(DEPENDENCY_FILES)) {
+    const text = files.map(name => safeText(join(dir, name), 100000)).find(Boolean)
+    if (!text) continue
+    const parser = { node: parsePackageDependencies, python: parsePyDependencies, go: parseGoDependencies, rust: parseRustDependencies }[kind]
+    if (parser) for (const dep of parser(text)) out.add(dep)
+  }
+  const deps = [...out]
+  deps.sort((a, b) => {
+    const ta = (DEPENDENCY_TAGS[a] || []).length > 0 ? 0 : 1
+    const tb = (DEPENDENCY_TAGS[b] || []).length > 0 ? 0 : 1
+    return ta - tb || a.localeCompare(b)
+  })
+  return deps
+}
+
+function memberGroups(root, count, pool, installed, opts) {
+  if (!hasWorkspaceConfig(root)) return null
+  const dirs = workspaceDirs(root).filter(dir => {
+    const deps = readMemberDependencies(dir)
+    return detectStack(dir, deps).tags[0] !== 'general'
+  }).slice(0, 6)
+  if (dirs.length < 2) return null
+  const rootDeps = readMemberDependencies(root)
+  const groups = dirs.map(dir => {
+    const ownDeps = readMemberDependencies(dir)
+    const sharedDeps = rootDeps.filter(dep => !ownDeps.includes(dep))
+    const deps = [...ownDeps, ...sharedDeps].slice(0, MAX_DEPENDENCIES)
+    const detected = detectStack(dir, deps)
+    return {
+      dir: dir.slice(root.length).replace(/^[\\/]+/, '') || basename(dir),
+      absoluteDir: dir,
+      tags: detected.tags,
+      dependencies: deps,
+      evidence: detected.evidence,
+      strengths: detected.strengths,
+      ranked: rankPool(pool, detected.tags, deps, detected.evidence, detected.strengths, installed, opts)
+    }
+  })
+  const base = Math.floor(count / groups.length)
+  const extra = count % groups.length
+  const perGroup = groups.map((_, index) => count >= groups.length ? base + (index < extra ? 1 : 0) : (index < count ? 1 : 0))
+  groups.forEach((group, index) => {
+    group.picks = pickFromRanked(group.ranked, perGroup[index], opts)
+  })
+  const interleaved = []
+  const maxPerGroup = Math.max(0, ...perGroup)
+  for (let i = 0; i < maxPerGroup; i++) {
+    for (const group of groups) {
+      if (group.picks[i]) interleaved.push(group.picks[i])
+    }
+  }
+  return { groups: groups.filter(group => group.picks.length > 0), ranked: interleaved }
+}
+
 function recommend(root, limit, options) {
   const opts = options || {}
   let scanRoot = root
@@ -586,27 +670,32 @@ function recommend(root, limit, options) {
     (opts.includeInstalled || !isInstalledItem(item, installed)) &&
     matchesQuery(item, opts.search)
   )
-  const ranked = pool
-    .map(item => ({ item, ...score(item, tags, installed, deps, evidence, strengths, opts.includeInstalled) }))
-    .sort((a, b) => b.tier - a.tier || b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0) || a.item.id.localeCompare(b.item.id))
   const count = Math.max(1, Math.min(opts.limit || DEFAULT_LIMIT, MAX_LIMIT))
-  const cap = count >= 4 ? 2 : 1
-  const genericMetaCategories = new Set(['清单', '桌面', '市场', '发现', '预设', 'List', 'Desktop', 'Market', 'Discovery', 'Preset'])
-  const picked = []
-  const used = new Map()
-  for (const entry of ranked) {
-    const cat = String(entry.item.category || '')
-    const categoryCap = entry.tier === 0 && genericMetaCategories.has(cat) ? 1 : cap
-    if ((used.get(cat) || 0) >= categoryCap) continue
-    picked.push(entry)
-    used.set(cat, (used.get(cat) || 0) + 1)
-    if (picked.length === count) break
-  }
-  for (const entry of ranked) {
-    if (picked.length === count) break
-    if (!picked.includes(entry)) picked.push(entry)
-  }
-  return { tags, deps, evidence, strengths, excluded, ranked: picked, items: picked.map(entry => entry.item), scanRoot }
+  const grouped = memberGroups(scanRoot, count, pool, installed, opts)
+  const ranked = grouped ? pickFromRanked(grouped.ranked, count, opts) : pickFromRanked(rankPool(pool, tags, deps, evidence, strengths, installed, opts), count, opts)
+  const groupViews = grouped ? grouped.groups.map(group => ({
+    dir: group.dir,
+    stack: group.tags,
+    dependencies: group.dependencies,
+    recommendations: group.picks.map(entry => ({
+      id: entry.item.id,
+      name: entry.item.name,
+      repo: entry.item.repo,
+      why: reasonFor(entry.item, resolveLanguage(opts.language)),
+      install: installFor(entry.item, resolveLanguage(opts.language)),
+      source: sourceFor(entry.item, resolveLanguage(opts.language)),
+      category: String(entry.item.category || ''),
+      risk: String(entry.item.risk || 'unknown'),
+      stars: entry.item.stars || 0,
+      verified: Boolean(entry.item.verified),
+      matchedTags: entry.matchedTags,
+      matchedDeps: entry.matchedDeps,
+      signals: entry.signals,
+      score: Number(entry.value.toFixed(2)),
+      tier: entry.tier
+    }))
+  })) : []
+  return { tags, deps, evidence, strengths, excluded, ranked, items: ranked.map(entry => entry.item), scanRoot, groups: groupViews }
 }
 
 function resolveLanguage(language) {
@@ -679,6 +768,7 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
   const depLine = (deps && deps.length)
     ? label(language, '识别的依赖', 'Detected dependencies') + ': ' + deps.join(', ')
     : ''
+  const groups = opts.groups && opts.groups.length >= 2 ? opts.groups : null
   if (compact) {
     const head = label(language, '栈', 'Stack') + ': ' + tags.join(', ')
     const lines = [depLine ? head + ' | ' + depLine : head, '']
@@ -705,10 +795,19 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
     '| # | ' + label(language, '插件', 'Plugin') + ' | ' + label(language, '推荐理由', 'Why it fits') + ' | ' + label(language, '来源', 'Source') + ' | ' + label(language, '安装', 'Install') + ' |',
     '|---|---|---|---|---|'
   )
-  items.forEach((item, index) => {
-    const source = escapeCell(sourceFor(item, language)) + ' (' + label(language, '约', 'about') + ' ' + item.stars + ')'
-    lines.push('| ' + (index + 1) + ' | [' + escapeCell(item.name) + '](' + item.repo + ') | ' + escapeCell(reasonFor(item, language)) + ' | ' + source + ' | ' + escapeCell(installFor(item, language)) + ' |')
-  })
+  if (groups) {
+    groups.forEach(group => {
+      lines.push('', '## ' + label(language, '项目', 'Project') + ': ' + group.dir, '', label(language, '技术栈', 'Stack') + ': ' + group.stack.join(', '), '')
+      group.recommendations.forEach((item, index) => {
+        lines.push((index + 1) + '. [' + escapeCell(item.name) + '](' + item.repo + ') — ' + escapeCell(item.why) + ' · ' + escapeCell(item.install))
+      })
+    })
+  } else {
+    items.forEach((item, index) => {
+      const source = escapeCell(sourceFor(item, language)) + ' (' + label(language, '约', 'about') + ' ' + item.stars + ')'
+      lines.push('| ' + (index + 1) + ' | [' + escapeCell(item.name) + '](' + item.repo + ') | ' + escapeCell(reasonFor(item, language)) + ' | ' + source + ' | ' + escapeCell(installFor(item, language)) + ' |')
+    })
+  }
   if (opts.explain && opts.ranked) {
     lines.push('', '## ' + label(language, '匹配信号', 'Match signals'))
     opts.ranked.forEach((entry, index) => {
@@ -727,23 +826,37 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
 
 function renderText(tags, items, language, deps, options) {
   const opts = options || {}
+  const groups = opts.groups && opts.groups.length >= 2 ? opts.groups : null
   const lines = [label(language, '技术栈', 'Stack') + ': ' + tags.join(', ')]
   if (opts.projectDir) lines.push(label(language, '项目目录', 'Project') + ': ' + opts.projectDir)
   if (deps && deps.length) lines.push(label(language, '依赖', 'Dependencies') + ': ' + deps.join(', '))
   lines.push('')
-  items.forEach((item, index) => {
-    if (opts.compact) {
+  if (groups) {
+    groups.forEach(group => {
+      lines.push(label(language, '项目', 'Project') + ': ' + group.dir + ' [' + group.stack.join(', ') + ']')
+      group.recommendations.forEach((item, index) => {
+        lines.push((index + 1) + '. ' + item.name + ' — ' + item.why)
+        if (opts.compact) return
+        lines.push('   ' + item.repo)
+        lines.push('   ' + item.install)
+      })
+      lines.push('')
+    })
+  } else {
+    items.forEach((item, index) => {
+      if (opts.compact) {
+        lines.push((index + 1) + '. ' + item.name + ' — ' + reasonFor(item, language))
+        return
+      }
       lines.push((index + 1) + '. ' + item.name + ' — ' + reasonFor(item, language))
-      return
-    }
-    lines.push((index + 1) + '. ' + item.name + ' — ' + reasonFor(item, language))
-    if (opts.explain && opts.ranked && opts.ranked[index]) {
-      lines.push('   ' + label(language, '信号', 'Signals') + ': ' + signalLine(opts.ranked[index], language))
-    }
-    lines.push('   ' + item.repo)
-    lines.push('   ' + installFor(item, language))
-    lines.push('')
-  })
+      if (opts.explain && opts.ranked && opts.ranked[index]) {
+        lines.push('   ' + label(language, '信号', 'Signals') + ': ' + signalLine(opts.ranked[index], language))
+      }
+      lines.push('   ' + item.repo)
+      lines.push('   ' + installFor(item, language))
+      lines.push('')
+    })
+  }
   const filterLine = excludedLine(opts.excluded, language)
   if (filterLine) lines.push(filterLine, '')
   if (opts.cardPath) lines.push(label(language, '分享卡片', 'Card') + ': ' + opts.cardPath, '')
@@ -832,6 +945,7 @@ export function apply(ctx) {
         compact: Boolean(opts.compact),
         ranked: result.ranked,
         excluded: result.excluded,
+        groups: result.groups,
         projectDir: result.scanRoot !== root ? basename(result.scanRoot) : ''
       }
       const cardPath = writeCard(result.tags, result.items, language, opts.card, result.deps, opts.cardPath)
@@ -873,6 +987,7 @@ export function apply(ctx) {
         evidence: result.evidence,
         excluded: result.excluded,
         cardPath,
+        groups: result.groups,
         installCommands: recommendations.map(item => item.install),
         recommendations
       }
@@ -1044,9 +1159,46 @@ export function apply(ctx) {
       }
     })
 
+    const offRoute = ctx.connection && ctx.connection.fetch && ctx.connection.fetch.register
+      ? ctx.connection.fetch.register({
+        path: REPORT_ROUTE,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        async fetch(request) {
+          const reply = (body, status) => new Response(JSON.stringify(body), {
+            status: status || 200,
+            headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+          })
+          try {
+            const body = await request.json()
+            const sessionId = body && typeof body.sessionId === 'string' ? body.sessionId : ''
+            const agent = sessionId && ctx.agents ? ctx.agents.get(sessionId) : undefined
+            if (sessionId && !agent) return reply({ ok: false, error: 'session is not live' }, 404)
+            const options = body && body.options && typeof body.options === 'object' ? body.options : {}
+            const value = build(agent, typeof body.path === 'string' ? body.path : '', {
+              limit: options.limit,
+              language: options.language,
+              search: options.search,
+              includeExperimental: Boolean(options.includeExperimental),
+              includeUnverified: Boolean(options.includeUnverified),
+              includeInstalled: Boolean(options.includeInstalled),
+              compact: Boolean(options.compact),
+              card: options.card !== false,
+              cardPath: options.cardPath,
+              format: 'json'
+            })
+            return reply({ ok: true, value: JSON.parse(value.json) })
+          } catch (error) {
+            return reply({ ok: false, error: error && error.message ? error.message : String(error) }, 400)
+          }
+        }
+      })
+      : () => {}
+
     return () => {
       offCommand()
       offTool()
+      offRoute()
     }
   })
 }
