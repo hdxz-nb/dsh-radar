@@ -114,27 +114,61 @@ const pyRoot = stackRoot({
   'requirements.txt': 'fastapi>=0.100\npandas==2.2\npytest\n',
   'app.py': 'print(1)\n'
 })
+const poetryRoot = stackRoot({
+  'pyproject.toml': '[tool.poetry]\nname = "myapp"\n[tool.poetry.dependencies]\npython = "^3.10"\nfastapi = "^0.100"\npandas = {version = "^2.0", extras = ["excel"]}\n'
+})
+const pep621Root = stackRoot({
+  'pyproject.toml': '[project]\nname = "demo"\ndependencies = [\n  "django>=4.0",\n  "scikit-learn~=1.4"\n]\n'
+})
+const setupRoot = stackRoot({
+  'setup.py': 'from setuptools import setup\nsetup(name="x", install_requires=["Flask>=3.0", "pytest"])\n'
+})
 const goRoot = stackRoot({
-  'go.mod': 'module example.com/app\ngo 1.22\nrequire github.com/gin-gonic/gin v1.9.0\n',
+  'go.mod': 'module example.com/app\ngo 1.22\nrequire (\n  github.com/gin-gonic/gin v1.9.0\n  github.com/spf13/cobra v1.8.0\n)\n',
   'main.go': 'package main\n'
 })
 const rsRoot = stackRoot({
-  'Cargo.toml': '[package]\nname = "app"\n[dependencies]\nratatui = "0.29"\n',
+  'Cargo.toml': '[package]\nname = "app"\n[dependencies.axum]\nversion = "0.7"\n[dependencies]\nratatui = "0.29"\nserde = { version = "1", features = ["derive"] }\n',
   'src/main.rs': 'fn main() {}\n'
+})
+const pkgRoot = stackRoot({
+  'package.json': JSON.stringify({ optionalDependencies: { '@nestjs/core': '^10' }, devDependencies: { vitest: '^1' } })
 })
 probeRoot = pyRoot
 const py = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.deepEqual(py.dependencies, ['fastapi', 'pandas', 'pytest'])
+assert.match(py.markdown, /Detected dependencies: fastapi, pandas, pytest/)
 assert.ok(py.stack.includes('python-web'))
 assert.ok(py.stack.includes('data'))
 assert.ok(py.stack.includes('test'))
 assert.equal(py.recommendations[0].name, 'DSH Python Env')
+const pyCard = await tool.execute({ limit: 5 }, { agent, signal })
+assert.match(readFileSync(pyCard.cardPath, 'utf8'), /deps: fastapi, pandas/)
+probeRoot = poetryRoot
+const poetry = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.deepEqual(poetry.dependencies, ['fastapi', 'pandas'])
+assert.ok(poetry.stack.includes('python-web') && poetry.stack.includes('data'))
+probeRoot = pep621Root
+const pep621 = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.deepEqual(pep621.dependencies, ['django', 'scikit-learn'])
+assert.ok(pep621.stack.includes('data'))
+probeRoot = setupRoot
+const setup = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.deepEqual(setup.dependencies, ['flask', 'pytest'])
+assert.ok(setup.stack.includes('test'))
 probeRoot = goRoot
 const go = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.deepEqual(go.dependencies, ['cobra', 'gin'])
 assert.ok(go.stack.includes('go'))
 assert.equal(go.recommendations[0].name, 'DSH OpenCode Go')
 probeRoot = rsRoot
 const rs = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.deepEqual(rs.dependencies, ['axum', 'ratatui', 'serde'])
 assert.ok(rs.stack.includes('terminal'))
+probeRoot = pkgRoot
+const pkg = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.deepEqual(pkg.dependencies, ['@nestjs/core', 'vitest'])
+assert.ok(pkg.stack.includes('test'))
 assert.ok(rs.recommendations.slice(0, 3).some(x => ['Martty', 'DSH Bash Native'].includes(x.name)))
 assert.notEqual(rs.recommendations[0].name, py.recommendations[0].name)
 assert.notEqual(go.recommendations[0].name, py.recommendations[0].name)

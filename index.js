@@ -51,13 +51,22 @@ function collectExtensions(root, maxDepth) {
   return counts
 }
 
-function parseDependencies(text) {
+const DEPENDENCY_FILES = {
+  node: ['package.json'],
+  python: ['requirements.txt', 'pyproject.toml', 'Pipfile', 'setup.py'],
+  go: ['go.mod'],
+  rust: ['Cargo.toml']
+}
+const MAX_DEPENDENCIES = 8
+
+function parsePackageDependencies(text) {
   try {
     const pkg = JSON.parse(text)
     return new Set([
       ...Object.keys(pkg.dependencies || {}),
       ...Object.keys(pkg.devDependencies || {}),
-      ...Object.keys(pkg.peerDependencies || {})
+      ...Object.keys(pkg.peerDependencies || {}),
+      ...Object.keys(pkg.optionalDependencies || {})
     ].map(name => name.toLowerCase()))
   } catch {
     return new Set()
@@ -66,22 +75,65 @@ function parseDependencies(text) {
 
 function parsePyDependencies(text) {
   const out = new Set()
-  for (const line of text.split(/\r?\n/)) {
-    const clean = line.replace(/#.*$/, '').trim()
-    const match = /^([a-z][a-z0-9_.-]*)\s*(?:[=<>!~;\[]|$)/i.exec(clean)
-    if (match) out.add(match[1].toLowerCase().replace(/_/g, '-'))
+  let section = ''
+  let inDepList = false
+  const add = name => {
+    const clean = name.toLowerCase().replace(/_/g, '-')
+    if (/^[a-z][a-z0-9_.-]*$/.test(clean) && clean !== 'python' && clean !== 'pip') out.add(clean)
   }
-  for (const match of text.matchAll(/["']([a-z][a-z0-9_.-]*)\s*(?:[=<>!~;]|["'])/gi)) {
-    out.add(match[1].toLowerCase().replace(/_/g, '-'))
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (/^\[/.test(line)) {
+      section = line.toLowerCase()
+      inDepList = false
+      continue
+    }
+    const clean = line.replace(/#.*$/, '').trim()
+    if (inDepList) {
+      for (const match of clean.matchAll(/["']([a-z][a-z0-9_.-]*)/gi)) add(match[1])
+      if (clean.includes(']')) inDepList = false
+      continue
+    }
+    const list = /^(?:dependencies|optional-dependencies)\s*=\s*\[(.*)$/i.exec(clean)
+    if (list) {
+      for (const match of list[1].matchAll(/["']([a-z][a-z0-9_.-]*)/gi)) add(match[1])
+      if (!list[1].includes(']')) inDepList = true
+      continue
+    }
+    const depSection = /^\[(?:tool\.poetry\.(?:dev-)?dependencies|project\.optional-dependencies(?:\.|$)|packages|dev-packages)\]/.test(section)
+    if (depSection) {
+      const assigned = /^(?:["']([a-z][a-z0-9_.-]*)["']|([a-z][a-z0-9_.-]*))\s*=/i.exec(clean)
+      if (assigned) add(assigned[1] || assigned[2])
+      continue
+    }
+    if (section === '') {
+      const req = /^([a-z][a-z0-9_.-]*)\s*(?:[=<>!~;\[]|$)/i.exec(clean)
+      if (req && !/^(?:https?|git\+)/i.test(clean)) {
+        add(req[1])
+        continue
+      }
+    }
+    const setupList = /(?:install_requires|extras_require|setup_requires)\s*=\s*\[([^\]]*)\]/i.exec(clean)
+    if (setupList) {
+      for (const match of setupList[1].matchAll(/["']([a-z][a-z0-9_.-]*)/gi)) add(match[1])
+    }
   }
   return out
 }
 
 function parseGoDependencies(text) {
   const out = new Set()
-  for (const match of text.matchAll(/^\s*(?:[a-z0-9_.-]+\s+)?([a-z0-9_.-]+\.[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)+)/gmi)) {
-    const parts = match[1].split('/')
-    out.add(parts[parts.length - 1].toLowerCase())
+  let inRequire = false
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\/\/.*$/, '').trim()
+    if (line === 'require (') { inRequire = true; continue }
+    if (inRequire && line === ')') { inRequire = false; continue }
+    const value = inRequire ? line : (/^require\s+/.test(line) ? line.replace(/^require\s+/, '') : '')
+    const match = /^([a-z0-9_.-]+\.[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)+)/i.exec(value)
+    if (match) {
+      const parts = match[1].split('/')
+      out.add(parts[parts.length - 1].toLowerCase())
+    }
   }
   return out
 }
@@ -89,49 +141,69 @@ function parseGoDependencies(text) {
 function parseRustDependencies(text) {
   const out = new Set()
   let inSection = false
-  for (const line of text.split(/\r?\n/)) {
-    if (/^\s*\[.*\]/.test(line)) {
-      inSection = /^\s*\[(dependencies|dev-dependencies|build-dependencies)\b/i.test(line)
+  let inlineTable = false
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, '').trim()
+    if (/^\[/.test(line)) {
+      const named = /^\[(dependencies|dev-dependencies|build-dependencies)\.([a-z][a-z0-9_-]*)\]/i.exec(line)
+      if (named) {
+        out.add(named[2].toLowerCase())
+        inSection = true
+        inlineTable = true
+      } else {
+        inSection = /^\[(dependencies|dev-dependencies|build-dependencies)\]/i.test(line)
+        inlineTable = false
+      }
       continue
     }
     if (!inSection) continue
-    const match = /^\s*([a-z][a-z0-9_-]*)\s*=/.exec(line)
-    if (match) out.add(match[1].toLowerCase())
+    const match = /^([a-z][a-z0-9_-]*)\s*=/i.exec(line)
+    if (match && !(inlineTable && /^(?:version|path|git|branch|tag|rev|features|workspace|package|optional|default-features)$/i.test(match[1]))) {
+      out.add(match[1].toLowerCase())
+    }
   }
   return out
 }
 
 const DEPENDENCY_TAGS = {
-  next: 'frontend', react: 'react', 'react-dom': 'react', vue: 'vue', svelte: 'svelte',
-  vite: 'frontend', tailwindcss: 'frontend', typescript: 'typescript',
-  express: 'node-web', fastify: 'node-web',
-  fastapi: 'python-web', django: 'python-web', flask: 'python-web',
-  torch: 'data', pytorch: 'data', tensorflow: 'data', transformers: 'data',
-  pandas: 'data', numpy: 'data', scipy: 'data', sklearn: 'data',
-  jupyter: 'data', ipykernel: 'data', langchain: 'agent',
-  gin: 'go-web', cobra: 'cli', axum: 'rust-web', 'actix-web': 'rust-web',
-  ratatui: 'terminal', pytest: 'test', vitest: 'test', jest: 'test'
+  next: ['frontend'], nuxt: ['frontend'], vite: ['frontend'], tailwindcss: ['frontend'],
+  react: ['react'], 'react-dom': ['react'], preact: ['react'],
+  vue: ['vue'], svelte: ['frontend'],
+  typescript: ['typescript'], 'ts-node': ['typescript'], tsx: ['typescript'],
+  express: ['node'], fastify: ['node'], koa: ['node'], '@nestjs/core': ['node'],
+  fastapi: ['python', 'python-web'], django: ['python', 'python-web'],
+  flask: ['python', 'python-web'], starlette: ['python', 'python-web'], uvicorn: ['python-web'],
+  torch: ['data'], pytorch: ['data'], tensorflow: ['data'], transformers: ['data'],
+  pandas: ['data'], numpy: ['data'], scipy: ['data'], 'scikit-learn': ['data'], sklearn: ['data'],
+  jupyter: ['data'], ipykernel: ['data'],
+  pytest: ['test'], vitest: ['test'], jest: ['test'], mocha: ['test'], playwright: ['test', 'browser'],
+  gin: ['go', 'go-web'], echo: ['go', 'go-web'], fiber: ['go', 'go-web'],
+  cobra: ['go'], axum: ['rust', 'rust-web'], 'actix-web': ['rust', 'rust-web'], rocket: ['rust', 'rust-web'],
+  ratatui: ['terminal'], clap: ['terminal'],
+  langchain: ['agent'], llamaindex: ['agent'], openai: ['agent']
 }
 
-function detectStack(root) {
+function readDependencies(root) {
+  const out = new Set()
+  for (const [kind, files] of Object.entries(DEPENDENCY_FILES)) {
+    const text = files.map(name => safeText(join(root, name), 200000)).join('\n')
+    if (!text) continue
+    if (kind === 'node') for (const dep of parsePackageDependencies(text)) out.add(dep)
+    if (kind === 'python') for (const dep of parsePyDependencies(text)) out.add(dep)
+    if (kind === 'go') for (const dep of parseGoDependencies(text)) out.add(dep)
+    if (kind === 'rust') for (const dep of parseRustDependencies(text)) out.add(dep)
+  }
+  return [...out].sort().slice(0, MAX_DEPENDENCIES)
+}
+
+function detectStack(root, depList) {
   const tags = []
   const add = tag => { if (!tags.includes(tag)) tags.push(tag) }
   const entries = boundedEntries(root)
   const names = new Set(entries.map(entry => entry.name.toLowerCase()))
   const has = name => names.has(name)
 
-  const packageText = safeText(join(root, 'package.json'), 200000)
-  const pyText = [
-    'requirements.txt', 'pyproject.toml', 'Pipfile', 'setup.py'
-  ].map(name => safeText(join(root, name), 200000)).join('\n')
-  const goText = safeText(join(root, 'go.mod'), 200000)
-  const rustText = safeText(join(root, 'Cargo.toml'), 200000)
-  const deps = new Set([
-    ...parseDependencies(packageText),
-    ...parsePyDependencies(pyText),
-    ...parseGoDependencies(goText),
-    ...parseRustDependencies(rustText)
-  ])
+  const deps = new Set(depList || readDependencies(root))
   if (has('package.json')) add('node')
   if (has('pnpm-lock.yaml') || has('package-lock.json') || has('yarn.lock')) add('node')
   if (has('pnpm-workspace.yaml')) add('monorepo')
@@ -164,8 +236,7 @@ function detectStack(root) {
   if (/agent|subagent|workflow/.test(guide)) add('agent')
 
   for (const dep of deps) {
-    const tag = DEPENDENCY_TAGS[dep]
-    if (tag) add(tag)
+    for (const tag of DEPENDENCY_TAGS[dep] || []) add(tag)
   }
   return tags.length ? tags : ['general']
 }
@@ -199,7 +270,8 @@ function score(item, tags, installed) {
 
 function recommend(root, limit, options) {
   const opts = options || {}
-  const tags = detectStack(root)
+  const deps = readDependencies(root)
+  const tags = detectStack(root, deps)
   const installed = installedNames()
   const pool = CATALOG.filter(item =>
     (opts.includeExperimental || item.risk !== 'experimental') &&
@@ -223,7 +295,7 @@ function recommend(root, limit, options) {
     if (picked.length === count) break
     if (!picked.includes(entry.item)) picked.push(entry.item)
   }
-  return { tags, items: picked }
+  return { tags, deps, items: picked }
 }
 
 function resolveLanguage(language) {
@@ -260,9 +332,13 @@ function label(language, zh, en) {
   return language === 'en' ? en : zh
 }
 
-function renderMarkdown(tags, items, language, compact) {
+function renderMarkdown(tags, items, language, compact, deps) {
+  const depLine = (deps && deps.length)
+    ? label(language, '识别的依赖', 'Detected dependencies') + ': ' + deps.join(', ')
+    : ''
   if (compact) {
-    const lines = [label(language, '栈', 'Stack') + ': ' + tags.join(', '), '']
+    const head = label(language, '栈', 'Stack') + ': ' + tags.join(', ')
+    const lines = [depLine ? head + ' | ' + depLine : head, '']
     items.forEach((item, index) => {
       lines.push((index + 1) + '. ' + item.name + ' — ' + reasonFor(item, language))
     })
@@ -272,11 +348,14 @@ function renderMarkdown(tags, items, language, compact) {
   const lines = [
     '# DSH Radar',
     '',
-    label(language, '识别的技术栈', 'Detected stack') + ': ' + tags.join(', '),
+    label(language, '识别的技术栈', 'Detected stack') + ': ' + tags.join(', ')
+  ]
+  if (depLine) lines.push('', depLine)
+  lines.push(
     '',
     '| # | ' + label(language, '插件', 'Plugin') + ' | ' + label(language, '推荐理由', 'Why it fits') + ' | ' + label(language, '来源', 'Source') + ' | ' + label(language, '安装', 'Install') + ' |',
     '|---|---|---|---|---|'
-  ]
+  )
   items.forEach((item, index) => {
     const source = escapeCell(sourceFor(item, language)) + ' (' + label(language, '约', 'about') + ' ' + item.stars + ')'
     lines.push('| ' + (index + 1) + ' | [' + escapeCell(item.name) + '](' + item.repo + ') | ' + escapeCell(reasonFor(item, language)) + ' | ' + source + ' | ' + escapeCell(installFor(item, language)) + ' |')
@@ -285,8 +364,10 @@ function renderMarkdown(tags, items, language, compact) {
   return lines.join('\n')
 }
 
-function renderText(tags, items, language) {
-  const lines = [label(language, '技术栈', 'Stack') + ': ' + tags.join(', '), '']
+function renderText(tags, items, language, deps) {
+  const lines = [label(language, '技术栈', 'Stack') + ': ' + tags.join(', ')]
+  if (deps && deps.length) lines.push(label(language, '依赖', 'Dependencies') + ': ' + deps.join(', '))
+  lines.push('')
   items.forEach((item, index) => {
     lines.push((index + 1) + '. ' + item.name)
     lines.push('   ' + reasonFor(item, language))
@@ -298,15 +379,18 @@ function renderText(tags, items, language) {
   return lines.join('\n')
 }
 
-function renderSvg(tags, items, language) {
+function renderSvg(tags, items, language, deps) {
   const height = 150 + items.length * 42
   const lines = []
+  const summary = label(language, '技术栈', 'Stack') + ': ' + tags.join(' / ') +
+    (deps && deps.length ? ' · ' + label(language, '依赖', 'deps') + ': ' + deps.slice(0, 4).join(', ') : '')
+  const shortSummary = summary.length > 88 ? summary.slice(0, 87) + '...' : summary
   lines.push('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="' + height + '" viewBox="0 0 640 ' + height + '" role="img" aria-label="DSH Radar recommendations">')
   lines.push('<title>DSH Radar</title>')
-  lines.push('<desc>' + escapeXml(label(language, '技术栈', 'Stack') + ': ' + tags.join(', ')) + '</desc>')
+  lines.push('<desc>' + escapeXml(summary) + '</desc>')
   lines.push('<rect width="640" height="360" rx="18" fill="#101827"/>')
   lines.push('<text x="36" y="52" fill="#e8f0ff" font-family="sans-serif" font-size="24" font-weight="700">DSH RADAR</text>')
-  lines.push('<text x="36" y="80" fill="#8fb6ff" font-family="sans-serif" font-size="13">' + escapeXml(label(language, '技术栈', 'Stack') + ': ' + tags.join(' / ')) + '</text>')
+  lines.push('<text x="36" y="80" fill="#8fb6ff" font-family="sans-serif" font-size="13">' + escapeXml(shortSummary) + '</text>')
   items.forEach((item, index) => {
     const y = 116 + index * 42
     lines.push('<circle cx="48" cy="' + (y - 4) + '" r="13" fill="#1d3358"/>')
@@ -322,13 +406,13 @@ function renderSvg(tags, items, language) {
   return lines.join('\n')
 }
 
-function writeCard(tags, items, language, write) {
+function writeCard(tags, items, language, write, deps) {
   if (write === false) return ''
   try {
     const dir = join(homedir(), 'Downloads', 'dsh-radar')
     mkdirSync(dir, { recursive: true })
     const file = join(dir, 'radar-card-' + Date.now() + '.svg')
-    writeFileSync(file, renderSvg(tags, items, language), 'utf8')
+    writeFileSync(file, renderSvg(tags, items, language, deps), 'utf8')
     return file
   } catch {
     return null
@@ -354,12 +438,13 @@ export function apply(ctx) {
       }
       const language = resolveLanguage(opts.language)
       const result = recommend(root, opts.limit, opts)
-      const markdown = renderMarkdown(result.tags, result.items, language, Boolean(opts.compact))
-      const cardPath = writeCard(result.tags, result.items, language, opts.card)
+      const markdown = renderMarkdown(result.tags, result.items, language, Boolean(opts.compact), result.deps)
+      const cardPath = writeCard(result.tags, result.items, language, opts.card, result.deps)
       return {
         stack: result.tags,
+        dependencies: result.deps,
         markdown,
-        text: renderText(result.tags, result.items, language),
+        text: renderText(result.tags, result.items, language, result.deps),
         cardPath,
         language,
         recommendations: result.items.map(item => ({
@@ -417,6 +502,7 @@ export function apply(ctx) {
           type: 'object',
           properties: {
             stack: { type: 'array', items: { type: 'string' } },
+            dependencies: { type: 'array', items: { type: 'string' } },
             markdown: { type: 'string' },
             text: { type: 'string' },
             cardPath: { type: 'string' },
@@ -436,7 +522,7 @@ export function apply(ctx) {
               }
             }
           },
-          required: ['stack', 'markdown', 'text', 'cardPath', 'language', 'recommendations'],
+          required: ['stack', 'dependencies', 'markdown', 'text', 'cardPath', 'language', 'recommendations'],
           additionalProperties: false
         },
         render(_args, value) {
