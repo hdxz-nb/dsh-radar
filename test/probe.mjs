@@ -20,6 +20,18 @@ apply(ctx)
 assert.ok(command && command.name === 'radar')
 assert.ok(tool && tool.name === 'radar_recommend')
 
+// DSH's tool schema subset requires additionalProperties to be a boolean
+function checkSchemaSubset(schema, path) {
+  assert.equal(typeof schema, 'object')
+  assert.ok(schema && !Array.isArray(schema), path + ' must be a schema object')
+  if (Object.hasOwn(schema, 'additionalProperties')) assert.equal(typeof schema.additionalProperties, 'boolean', path + '.additionalProperties must be a boolean')
+  if (schema.properties) for (const [key, child] of Object.entries(schema.properties)) checkSchemaSubset(child, path + '.properties.' + key)
+  if (schema.items) checkSchemaSubset(schema.items, path + '.items')
+  if (schema.oneOf) schema.oneOf.forEach((child, i) => checkSchemaSubset(child, path + '.oneOf[' + i + ']'))
+}
+checkSchemaSubset(tool.parameters, 'parameters')
+checkSchemaSubset(tool.output.schema, 'output.schema')
+
 const agent = { session: {} }
 const signal = new AbortController().signal
 

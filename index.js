@@ -812,7 +812,7 @@ export function apply(ctx) {
           properties: {
             stack: { type: 'array', items: { type: 'string' } },
             dependencies: { type: 'array', items: { type: 'string' } },
-            evidence: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } },
+            evidence: { type: 'object', additionalProperties: true },
             excluded: {
               type: 'object',
               properties: {
