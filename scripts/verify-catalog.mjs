@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Offline schema/freshness validation, with optional --online GitHub API verification.
-// Usage: node scripts/verify-catalog.mjs [--online] [--update] [--max-age-days 180] [--strict-stale]
+// Usage: node scripts/verify-catalog.mjs [--online] [--update] [--max-age-days 180] [--strict-stale] [--format json]
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -9,6 +9,7 @@ const args = process.argv.slice(2)
 const online = args.includes('--online')
 const update = args.includes('--update')
 const strictStale = args.includes('--strict-stale')
+const jsonOutput = args.includes('--format') && args[args.indexOf('--format') + 1] === 'json'
 const ageIndex = args.indexOf('--max-age-days')
 const maxAgeDays = ageIndex >= 0 ? Number(args[ageIndex + 1]) : 180
 
@@ -45,6 +46,9 @@ for (const [index, item] of catalog.entries()) {
     }
   }
   if ((item.source || '').includes('已核验') && !item.verified) warnings.push(`${tag}: source says verified but verified=false`)
+  if (item.verified && !(item.source || '').includes('已核验')) warnings.push(`${tag}: verified=true but source does not say verified`)
+  if ((item.why || '').trim() !== item.why || (item.whyEn || '').trim() !== item.whyEn) warnings.push(`${tag}: why/whyEn has leading or trailing whitespace`)
+  if (String(item.why || '').length > 120) warnings.push(`${tag}: why is longer than 120 characters`)
 }
 
 if (online) {
@@ -59,6 +63,10 @@ if (online) {
       if (response.status === 403 || response.status === 429) {
         warnings.push(`GitHub API rate limited at ${slug}; set GITHUB_TOKEN for higher limits`)
         break
+      }
+      if (response.status === 404) {
+        errors.push(`${item.id}: GitHub repo not found (404): ${slug}`)
+        continue
       }
       if (!response.ok) {
         warnings.push(`${item.id}: GitHub API ${response.status} for ${slug}`)
@@ -78,7 +86,7 @@ if (online) {
       warnings.push(`${item.id}: network error ${error.message}`)
     }
   }
-  console.log(`Online check: ${checked}/${githubRepos.length} GitHub repos queried`)
+  if (!jsonOutput) console.log(`Online check: ${checked}/${githubRepos.length} GitHub repos queried`)
 }
 
 if (update) {
@@ -89,10 +97,15 @@ if (update) {
   })
   JSON.parse(updated)
   writeFileSync(path, updated)
-  console.log(`Catalog updated: ${path}`)
+  if (!jsonOutput) console.log(`Catalog updated: ${path}`)
 }
 
-console.log(`Catalog: ${catalog.length} entries, ${catalog.filter(x => x.verified).length} verified, ${errors.length} errors, ${warnings.length} warnings`)
-for (const warning of warnings) console.log('WARN ' + warning)
-for (const error of errors) console.error('ERROR ' + error)
+const summary = `Catalog: ${catalog.length} entries, ${catalog.filter(x => x.verified).length} verified, ${errors.length} errors, ${warnings.length} warnings`
+if (jsonOutput) {
+  console.log(JSON.stringify({ total: catalog.length, verified: catalog.filter(x => x.verified).length, errors, warnings }, null, 2))
+} else {
+  console.log(summary)
+  for (const warning of warnings) console.log('WARN ' + warning)
+  for (const error of errors) console.error('ERROR ' + error)
+}
 if (errors.length || (strictStale && warnings.length)) process.exit(1)

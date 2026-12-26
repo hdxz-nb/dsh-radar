@@ -16,7 +16,7 @@ Requires DSH `^0.3.0-rc.3`.
 dsh plugin add github:hdxz-nb/dsh-radar
 ```
 
-Or download a release tarball and run `dsh plugin add ./dsh-radar-0.1.0.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.
+Or download a release tarball and run `dsh plugin add ./dsh-radar-0.2.0.tgz`. This bundle has no build scripts, so no `allowBuilds` entry is needed.
 
 ## Use
 
@@ -33,10 +33,14 @@ Or let the agent call `radar_recommend`. Available options:
 - `compact` — short list instead of a table
 - `card` — set to `false` to skip writing the SVG card
 - `includeExperimental` — include plugins marked experimental
-- `explain` — include matched tags, dependencies, file signals and score for each pick
-- `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `evidence`, `excluded` counts, `installCommands` and per-plugin match signals
+- `includeUnverified` — include unverified or unknown-risk plugins
+- `includeInstalled` — include plugins already installed in the active profile
+- `search` — filter the catalog by name, repo, reason or tags before ranking
+- `cardPath` — write the SVG card to a custom path (parent directories are created)
+- `explain` — include matched tags, dependencies, file signals and score breakdown for each pick
+- `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `version`, `query`, `evidence`, `excluded` counts, `installCommands`, `cardPath` and per-plugin `scoreBreakdown`
 
-The command form accepts flags: `/radar --lang en --compact --no-card --explain --format json`, or an absolute workspace path.
+The command form accepts flags: `/radar --lang en --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`, or an absolute workspace path.
 
 Both paths return markdown and plain text. When cards are enabled they are written to:
 
@@ -48,15 +52,17 @@ The card contains the detected stack, the five picks with short reasons, and thi
 
 ## What it detects
 
-Project files are parsed rather than guessed: actual dependency names are extracted from `package.json` (JSON), `requirements.txt` / `pyproject.toml` (PEP 621 and Poetry) / `Pipfile` / `setup.py`, `go.mod`, and `Cargo.toml` (plain and `[dependencies.<name>]` tables), then mapped to stack tags such as `react`, `python-web`, `data`, `test`, and `terminal`. Up to eight detected dependency names are also shown in the report and share card, so you can see exactly what the radar read. Source-file extensions are sampled up to two directory levels deep, and lockfiles, `tsconfig.json`, Python/Go/Rust/Java manifests, Docker and CI files are recognized. The first bytes of `AGENTS.md`, `CLAUDE.md`, and `README.md` are also read. All reads are bounded and local.
+Project files are parsed rather than guessed: actual dependency names are extracted independently per file from `package.json` (including monorepo `apps/*` and `packages/*`), `requirements.txt` / `pyproject.toml` (PEP 621 and Poetry) / `Pipfile` / `setup.py`, `go.mod`, and `Cargo.toml` (plain and `[dependencies.<name>]` tables), then mapped to 20+ stack tags such as `react`, `docker`, `kubernetes`, `database`, `docs`, `test`, `browser`, `security`, and `terminal`. Up to twelve detected dependency names are shown in the report and share card, so you can see exactly what the radar read.
+
+Each signal is weighted (`dep` 3, `file`/`dir` 2, `ext`/`os` 1, `doc` 0.5). Only strong signals (dependency, file, directory or extension) can promote a plugin to tier 1, so a README that merely mentions a framework cannot hijack the ranking. Ranking combines stack specificity, evidence strength, popularity, verification and risk, with a per-category cap of two so one category cannot monopolize the list. Symlinked files are never followed. All reads are bounded and local.
 
 The SVG card includes a `<title>` and `<desc>` for screen readers. If the Downloads directory is not writable, the tool returns the recommendation without a card instead of failing.
 
 ## Catalog policy
 
 - Every entry in [`catalog.json`](catalog.json) is hand-curated with a source URL, a category, stack tags, and a risk note.
-- The `source` field says whether a repo was verified through the GitHub API or merely listed on dsh.so. Verified entries carry `verifiedAt` (last API check date); listed-but-unverified entries get a lower score. Run `node scripts/verify-catalog.mjs --online` to audit stars, archived repos and freshness.
-- Already installed plugins are de-duplicated by reading the profile patch locally.
+- The `source` field says whether a repo was verified through the GitHub API or merely listed on dsh.so. Verified entries carry `verifiedAt` (last API check date); listed-but-unverified entries get a lower score. Run `node scripts/verify-catalog.mjs --online` to audit stars, archived repos and freshness, `--format json` for CI, or `--update` to refresh stars and dates. CI checks syntax, regressions and catalog integrity on every push; a weekly job audits the GitHub API.
+- Already installed plugins are excluded by default (read from the local profile patch), and can be opted back in with `includeInstalled`.
 - No network calls, no telemetry, no credential access, no automatic installation. Review a plugin's source before installing it.
 
 ## Contribute a plugin

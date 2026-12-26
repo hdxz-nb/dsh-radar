@@ -1,18 +1,29 @@
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
+const VERSION = '0.2.0'
 const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))
+const KNOWN_TAGS = new Set(CATALOG.flatMap(item => item.stacks || []).filter(tag => tag !== 'all'))
 const DEFAULT_LIMIT = 5
 const MAX_LIMIT = 10
 const MAX_DEPTH = 2
+const MAX_ENTRIES = 300
+const SIGNAL_WEIGHT = { dep: 3, file: 2, dir: 2, ext: 1, doc: 0.5, os: 1, fallback: 0 }
+const PRIORITY_NAMES = [
+  'package.json', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'pnpm-workspace.yaml',
+  'tsconfig.json', 'pyproject.toml', 'requirements.txt', 'pipfile', 'setup.py', 'go.mod',
+  'cargo.toml', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'dockerfile', 'docker-compose.yml',
+  'compose.yaml', '.github', '.env.example', 'agents.md', 'claude.md', 'readme.md',
+  'security.md', 'pytest.ini', 'vitest.config.ts', 'jest.config.js', 'mkdocs.yml', '.git'
+]
 
 export const inject = ['commands', 'tools', 'workingDirectory']
 
 function safeText(path, maxBytes) {
   try {
-    const info = statSync(path)
+    const info = lstatSync(path)
     if (!info.isFile() || info.size > (maxBytes || 200000)) return ''
     return readFileSync(path, 'utf8')
   } catch {
@@ -22,10 +33,21 @@ function safeText(path, maxBytes) {
 
 function boundedEntries(root) {
   try {
-    return readdirSync(root, { withFileTypes: true }).slice(0, 300)
+    const entries = readdirSync(root, { withFileTypes: true })
+    const priority = name => {
+      const index = PRIORITY_NAMES.indexOf(name.toLowerCase())
+      return index === -1 ? PRIORITY_NAMES.length : index
+    }
+    entries.sort((a, b) => priority(a.name) - priority(b.name) || a.name.localeCompare(b.name))
+    return entries.slice(0, MAX_ENTRIES)
   } catch {
     return []
   }
+}
+
+function signalWeight(signal) {
+  const prefix = String(signal || '').split(':')[0]
+  return SIGNAL_WEIGHT[prefix] || 0
 }
 
 function collectExtensions(root, maxDepth) {
@@ -57,7 +79,7 @@ const DEPENDENCY_FILES = {
   go: ['go.mod'],
   rust: ['Cargo.toml']
 }
-const MAX_DEPENDENCIES = 8
+const MAX_DEPENDENCIES = 12
 
 function parsePackageDependencies(text) {
   try {
@@ -100,7 +122,7 @@ function parsePyDependencies(text) {
       if (!list[1].includes(']')) inDepList = true
       continue
     }
-    const depSection = /^\[(?:tool\.poetry\.(?:dev-)?dependencies|project\.optional-dependencies(?:\.|$)|packages|dev-packages)\]/.test(section)
+    const depSection = /^\[(?:tool\.poetry\.(?:group\.[^.\]]+\.)?(?:dev-)?dependencies|project\.optional-dependencies(?:\.|$)|packages|dev-packages)\]/.test(section)
     if (depSection) {
       const assigned = /^(?:["']([a-z][a-z0-9_.-]*)["']|([a-z][a-z0-9_.-]*))\s*=/i.exec(clean)
       if (assigned) add(assigned[1] || assigned[2])
@@ -126,7 +148,7 @@ function parseGoDependencies(text) {
   let inRequire = false
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/\/\/.*$/, '').trim()
-    if (line === 'require (') { inRequire = true; continue }
+    if (/^require\s*\(/.test(line)) { inRequire = true; continue }
     if (inRequire && line === ')') { inRequire = false; continue }
     const value = inRequire ? line : (/^require\s+/.test(line) ? line.replace(/^require\s+/, '') : '')
     const match = /^([a-z0-9_.-]+\.[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)+)/i.exec(value)
@@ -166,59 +188,98 @@ function parseRustDependencies(text) {
 }
 
 const DEPENDENCY_TAGS = {
-  next: ['frontend'], nuxt: ['frontend'], vite: ['frontend'], tailwindcss: ['frontend'],
+  next: ['frontend', 'react'], nuxt: ['frontend', 'vue'], vite: ['frontend'], tailwindcss: ['frontend'],
   react: ['react'], 'react-dom': ['react'], preact: ['react'],
   vue: ['vue'], svelte: ['frontend'],
   typescript: ['typescript'], 'ts-node': ['typescript'], tsx: ['typescript'],
   express: ['node'], fastify: ['node'], koa: ['node'], '@nestjs/core': ['node'],
-  fastapi: ['python', 'python-web'], django: ['python', 'python-web'],
-  flask: ['python', 'python-web'], starlette: ['python', 'python-web'], uvicorn: ['python-web'],
-  torch: ['data'], pytorch: ['data'], tensorflow: ['data'], transformers: ['data'],
+  fastapi: ['python'], django: ['python'],
+  flask: ['python'], starlette: ['python'], uvicorn: ['python'],
+  torch: ['data'], pytorch: ['data'], tensorflow: ['data'], transformers: ['data', 'agent'],
   pandas: ['data'], numpy: ['data'], scipy: ['data'], 'scikit-learn': ['data'], sklearn: ['data'],
   jupyter: ['data'], ipykernel: ['data'],
-  pytest: ['test'], vitest: ['test'], jest: ['test'], mocha: ['test'], playwright: ['test', 'browser'],
-  gin: ['go', 'go-web'], echo: ['go', 'go-web'], fiber: ['go', 'go-web'],
-  cobra: ['go'], axum: ['rust', 'rust-web'], 'actix-web': ['rust', 'rust-web'], rocket: ['rust', 'rust-web'],
-  ratatui: ['terminal'], clap: ['terminal'],
-  langchain: ['agent'], llamaindex: ['agent'], openai: ['agent']
+  pytest: ['test'], vitest: ['test'], jest: ['test'], mocha: ['test'],
+  playwright: ['test', 'browser'], '@playwright/test': ['test', 'browser'],
+  puppeteer: ['browser'], 'puppeteer-core': ['browser'], selenium: ['browser'],
+  gin: ['go'], echo: ['go'], fiber: ['go'],
+  cobra: ['go', 'terminal'], axum: ['rust'], 'actix-web': ['rust'], rocket: ['rust'],
+  ratatui: ['terminal'], clap: ['terminal'], commander: ['terminal'], yargs: ['terminal'],
+  inquirer: ['terminal'], chalk: ['terminal'],
+  langchain: ['agent'], llamaindex: ['agent'], openai: ['agent'], anthropic: ['agent'],
+  prisma: ['database'], 'drizzle-orm': ['database'], sqlalchemy: ['database', 'python'],
+  pg: ['database'], mysql2: ['database'], mongodb: ['database'], mongoose: ['database'],
+  sqlite3: ['database'], 'better-sqlite3': ['database'], psycopg: ['database'],
+  helmet: ['security'], passport: ['security'], jsonwebtoken: ['security'],
+  cryptography: ['security'], bcrypt: ['security'],
+  kubernetes: ['kubernetes', 'devops'], '@kubernetes/client-node': ['kubernetes', 'devops'],
+  terraform: ['devops', 'docker']
 }
 
 function readDependencies(root) {
   const out = new Set()
-  for (const [kind, files] of Object.entries(DEPENDENCY_FILES)) {
-    const text = files.map(name => safeText(join(root, name), 200000)).join('\n')
-    if (!text) continue
-    if (kind === 'node') for (const dep of parsePackageDependencies(text)) out.add(dep)
-    if (kind === 'python') for (const dep of parsePyDependencies(text)) out.add(dep)
-    if (kind === 'go') for (const dep of parseGoDependencies(text)) out.add(dep)
-    if (kind === 'rust') for (const dep of parseRustDependencies(text)) out.add(dep)
+  const parsers = {
+    node: parsePackageDependencies,
+    python: parsePyDependencies,
+    go: parseGoDependencies,
+    rust: parseRustDependencies
   }
-  return [...out].sort().slice(0, MAX_DEPENDENCIES)
+  for (const [kind, files] of Object.entries(DEPENDENCY_FILES)) {
+    for (const name of files) {
+      const text = safeText(join(root, name), 200000)
+      if (!text) continue
+      for (const dep of parsers[kind](text)) out.add(dep)
+    }
+  }
+  // Monorepo workspace manifests: up to four nested package.json files.
+  for (const group of ['apps', 'packages']) {
+    for (const entry of boundedEntries(join(root, group)).slice(0, 4)) {
+      if (!entry.isDirectory()) continue
+      const text = safeText(join(root, group, entry.name, 'package.json'), 100000)
+      if (text) for (const dep of parsePackageDependencies(text)) out.add(dep)
+    }
+  }
+  const deps = [...out]
+  deps.sort((a, b) => {
+    const ta = (DEPENDENCY_TAGS[a] || []).length > 0 ? 0 : 1
+    const tb = (DEPENDENCY_TAGS[b] || []).length > 0 ? 0 : 1
+    return ta - tb || a.localeCompare(b)
+  })
+  return deps.slice(0, MAX_DEPENDENCIES)
+}
+
+function tagStrength(tag, evidence) {
+  return (evidence[tag] || []).reduce((sum, signal) => sum + signalWeight(signal), 0)
+}
+
+function strongStrength(tag, evidence) {
+  return (evidence[tag] || []).reduce((sum, signal) => sum + (signal.startsWith('doc:') ? 0 : signalWeight(signal)), 0)
 }
 
 function detectStack(root, depList) {
   const tags = []
   const evidence = {}
   const add = (tag, signal) => {
+    if (!KNOWN_TAGS.has(tag)) return
     if (!tags.includes(tag)) tags.push(tag)
     if (signal) {
       const list = evidence[tag] || (evidence[tag] = [])
-      if (!list.includes(signal) && list.length < 4) list.push(signal)
+      if (!list.includes(signal) && list.length < 6) list.push(signal)
     }
   }
   const entries = boundedEntries(root)
   const names = new Set(entries.map(entry => entry.name.toLowerCase()))
-  const has = name => names.has(name)
+  const has = name => names.has(String(name).toLowerCase())
   const fileSignal = name => 'file:' + name
-
   const deps = new Set(depList || readDependencies(root))
+
   if (has('package.json')) add('node', fileSignal('package.json'))
   for (const name of ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock']) {
     if (has(name)) add('node', fileSignal(name))
   }
-  if (has('pnpm-workspace.yaml')) add('monorepo', fileSignal('pnpm-workspace.yaml'))
+  for (const name of ['pnpm-workspace.yaml', 'lerna.json', 'nx.json', 'turbo.json', 'rush.json']) {
+    if (has(name)) add('monorepo', fileSignal(name))
+  }
   if (has('tsconfig.json')) add('typescript', fileSignal('tsconfig.json'))
-  if (deps.has('typescript')) add('typescript', 'dep:typescript')
   for (const name of ['pyproject.toml', 'requirements.txt', 'pipfile', 'setup.py']) {
     if (has(name)) add('python', fileSignal(name))
   }
@@ -227,53 +288,99 @@ function detectStack(root, depList) {
   for (const name of ['pom.xml', 'build.gradle', 'build.gradle.kts']) {
     if (has(name)) add('java', fileSignal(name))
   }
-  for (const name of ['dockerfile', 'docker-compose.yml']) {
-    if (has(name)) add('devops', fileSignal(name))
+  if (has('dockerfile')) { add('devops', fileSignal('Dockerfile')); add('docker', fileSignal('Dockerfile')) }
+  for (const name of ['docker-compose.yml', 'compose.yaml']) {
+    if (has(name)) { add('devops', fileSignal(name)); add('docker', fileSignal(name)) }
   }
-  if (has('.github')) add('devops', 'file:.github')
-  if (has('.env.example')) add('security', 'file:.env.example')
+  if (has('.dockerignore')) add('docker', fileSignal('.dockerignore'))
+  if (has('.github') || has('.gitlab-ci.yml') || has('jenkinsfile')) add('devops', 'file:' + (has('.github') ? '.github' : has('.gitlab-ci.yml') ? '.gitlab-ci.yml' : 'Jenkinsfile'))
+  if (has('k8s') || has('kube') || has('chart.yaml') || has('helm')) add('kubernetes', 'file:' + (has('k8s') ? 'k8s' : has('kube') ? 'kube' : has('chart.yaml') ? 'Chart.yaml' : 'helm'))
+  if (has('.env.example')) add('security', fileSignal('.env.example'))
+  if (has('security.md')) add('security', fileSignal('SECURITY.md'))
+  if (has('pytest.ini') || has('tox.ini')) add('test', 'file:' + (has('pytest.ini') ? 'pytest.ini' : 'tox.ini'))
+  for (const name of ['vitest.config.ts', 'vitest.config.js', 'jest.config.js', 'jest.config.ts']) {
+    if (has(name)) add('test', fileSignal(name))
+  }
+  if (has('tests') || has('test') || has('__tests__')) add('test', 'dir:tests')
+  if (has('migrations') || has('schema.sql') || has('prisma')) add('database', 'dir:schema')
+  if (has('mkdocs.yml') || entries.some(entry => /^docusaurus\.config\./i.test(entry.name))) add('docs', 'file:docs-config')
+  if (has('docs') || has('doc')) add('docs', 'dir:docs')
+  if (has('agents.md')) add('agent', fileSignal('AGENTS.md'))
+  if (has('claude.md')) add('agent', fileSignal('CLAUDE.md'))
+  if (has('bin')) add('terminal', 'dir:bin')
+  if (has('.git') || has('.gitignore') || has('.gitmodules')) add('git', 'file:git')
   if (platform() === 'win32') add('windows', 'os:win32')
 
   const extensions = collectExtensions(root, MAX_DEPTH)
   const count = (...keys) => keys.reduce((sum, key) => sum + (extensions[key] || 0), 0)
-  if (count('tsx', 'jsx', 'vue', 'svelte') > 0) add('frontend', 'ext:tsx/jsx/vue/svelte')
+  if (count('tsx', 'jsx', 'vue', 'svelte', 'html') > 0) add('frontend', 'ext:ui')
+  if (count('vue') > 0) add('vue', 'ext:.vue')
+  if (count('ts') > 3) add('typescript', 'ext:.ts')
   if (count('py') > 2) add('python', 'ext:.py')
   if (count('go') > 2) add('go', 'ext:.go')
   if (count('rs') > 2) add('rust', 'ext:.rs')
+  if (count('java') > 2) add('java', 'ext:.java')
   if (count('ipynb') > 0) add('data', 'ext:.ipynb')
+  if (count('test', 'spec') > 0) add('test', 'ext:test/spec')
+  if (count('sql') > 0) add('database', 'ext:.sql')
+  if (count('mdx') > 0) add('docs', 'ext:.mdx')
+  if (count('sh') > 2) add('terminal', 'ext:.sh')
+  if (count('ps1') > 0) add('windows', 'ext:.ps1')
+  if (count('tf') > 0) add('devops', 'ext:.tf')
 
   for (const name of ['AGENTS.md', 'CLAUDE.md', 'README.md']) {
     const text = safeText(join(root, name), 20000).toLowerCase()
     if (!text) continue
-    if (/react|next\.js|vue|svelte|tailwind/.test(text)) add('frontend', 'doc:' + name)
-    if (/python|fastapi|django|pytorch|langchain/.test(text)) add('python', 'doc:' + name)
-    if (/typescript/.test(text)) add('typescript', 'doc:' + name)
-    if (/docker|kubernetes|ci\/cd/.test(text)) add('devops', 'doc:' + name)
-    if (/agent|subagent|workflow/.test(text)) add('agent', 'doc:' + name)
+    if (/\b(react|next\.js|vue|svelte|tailwind)\b/.test(text)) add('frontend', 'doc:' + name)
+    if (/\b(fastapi|django|flask|pytorch)\b/.test(text)) add('python', 'doc:' + name)
+    if (/\b(kubernetes|docker compose|github actions)\b/.test(text)) add('devops', 'doc:' + name)
+    if (/\b(subagent|mcp server|agent preset)\b/.test(text)) add('agent', 'doc:' + name)
   }
 
   for (const dep of deps) {
     for (const tag of DEPENDENCY_TAGS[dep] || []) add(tag, 'dep:' + dep)
   }
+  const strengths = {}
+  for (const tag of tags) strengths[tag] = tagStrength(tag, evidence)
   if (!tags.length) {
-    add('general')
+    tags.push('general')
     evidence.general = ['fallback:no-signals']
+    strengths.general = 0
+  } else {
+    tags.sort((a, b) => strengths[b] - strengths[a] || a.localeCompare(b))
   }
-  return { tags, evidence }
+  return { tags, evidence, strengths }
+}
+
+function normalizeInstalled(name) {
+  return String(name || '').trim().toLowerCase().replace(/^@[^/]+\//, '')
 }
 
 function installedNames() {
-  const profileDir = process.env.DSH_PROFILE_DIR
-  if (!profileDir) return new Set()
-  const text = safeText(join(profileDir, 'cordis.patch.yml'), 1000000)
+  const profileDir = process.env.DSH_PROFILE_DIR || join(homedir(), '.dsh', 'profiles', 'desktop')
   const found = new Set()
-  const matcher = /^\s*(?:-\s+)?name:\s*['"]?([^'"#\n]+)/gm
+  const text = safeText(join(profileDir, 'cordis.patch.yml'), 1000000)
+  const matcher = /^\s*-\s+id:\s*['"]?([^\s'"#]+)['"]?\s*(?:\r?\n[ \t]*name:\s*['"]?([^'"#\r\n]+)['"]?)?/gm
   let match
-  while ((match = matcher.exec(text))) found.add(match[1].trim().toLowerCase())
+  while ((match = matcher.exec(text))) {
+    if (match[1]) found.add(normalizeInstalled(match[1]))
+    if (match[2]) found.add(normalizeInstalled(match[2]))
+  }
+  try {
+    const pkg = JSON.parse(safeText(join(profileDir, 'package.json'), 500000) || '{}')
+    for (const key of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) found.add(normalizeInstalled(key))
+  } catch {
+    // Ignore malformed profile manifests.
+  }
   return found
 }
 
-function score(item, tags, installed, deps, evidence) {
+function isInstalledItem(item, installed) {
+  const repoName = String(item.repo || '').split('/').pop().toLowerCase()
+  return installed.has(normalizeInstalled(item.id)) || installed.has(normalizeInstalled(repoName)) || installed.has(normalizeInstalled(item.name))
+}
+
+function score(item, tags, installed, deps, evidence, strengths, includeInstalled) {
   const specificTags = (item.stacks || []).filter(tag => tag !== 'all')
   const matchedTags = specificTags.filter(tag => tags.includes(tag))
   const matchedDeps = (deps || []).filter(dep =>
@@ -285,18 +392,42 @@ function score(item, tags, installed, deps, evidence) {
       if (!signals.includes(signal)) signals.push(signal)
     }
   }
-  let generic = 0
-  for (const tag of item.stacks || []) {
-    if (tag === 'all') generic = 1
+  const generic = (item.stacks || []).includes('all') ? 1 : 0
+  const strongTags = matchedTags.filter(tag => strongStrength(tag, evidence) >= 1)
+  const base = strongTags.length ? 8 + 12 / specificTags.length : generic * 0.5
+  const evidenceBonus = strongTags.length
+    ? Math.min(4, strongTags.reduce((sum, tag) => sum + Math.min(2, ((strengths && strengths[tag]) || 0) * 0.5), 0))
+    : 0
+  const popularity = Math.min(3, Math.log10(1 + (item.stars || 0)))
+  const verifiedBonus = item.verified ? 1 : 0
+  const riskPenalty = item.risk === 'unknown' ? 2 : 0
+  const isInstalled = isInstalledItem(item, installed)
+  const installedPenalty = isInstalled && !includeInstalled ? 100 : 0
+  const value = base + evidenceBonus + popularity + verifiedBonus - riskPenalty - installedPenalty
+  return {
+    tier: strongTags.length > 0 ? 1 : 0,
+    value,
+    matchedTags,
+    strongTags,
+    matchedDeps,
+    signals,
+    isInstalled,
+    breakdown: {
+      base: Number(base.toFixed(2)),
+      evidenceBonus: Number(evidenceBonus.toFixed(2)),
+      popularity: Number(popularity.toFixed(2)),
+      verifiedBonus,
+      riskPenalty,
+      installedPenalty
+    }
   }
-  let value = matchedTags.length > 0 ? 8 + 12 / specificTags.length : generic * 0.5
-  value += Math.min(3, Math.log10(1 + (item.stars || 0)))
-  if (item.verified) value += 1
-  if (item.risk === 'unknown') value -= 2
-  const repoName = String(item.repo || '').split('/').pop().toLowerCase()
-  const isInstalled = installed.has(String(item.id || '').toLowerCase()) || installed.has(repoName) || installed.has(String(item.name || '').toLowerCase())
-  if (isInstalled) value -= 100
-  return { tier: matchedTags.length > 0 ? 1 : 0, value, matchedTags, matchedDeps, signals, isInstalled }
+}
+
+function matchesQuery(item, query) {
+  if (!query) return true
+  const needle = String(query).toLowerCase()
+  return [item.id, item.name, item.why, item.whyEn, item.category, ...(item.stacks || [])]
+    .some(field => String(field || '').toLowerCase().includes(needle))
 }
 
 function recommend(root, limit, options) {
@@ -305,23 +436,24 @@ function recommend(root, limit, options) {
   const detected = detectStack(root, deps)
   const tags = detected.tags
   const evidence = detected.evidence
+  const strengths = detected.strengths
   const installed = installedNames()
-  const excluded = { installed: [], experimental: 0, unverified: 0 }
+  const excluded = { installed: [], experimental: 0, unverified: 0, search: 0 }
   for (const item of CATALOG) {
-    const repoName = String(item.repo || '').split('/').pop().toLowerCase()
-    if (installed.has(String(item.id || '').toLowerCase()) || installed.has(repoName) || installed.has(String(item.name || '').toLowerCase())) {
-      excluded.installed.push(item.name)
-    }
+    if (isInstalledItem(item, installed)) excluded.installed.push(item.name)
     if (item.risk === 'experimental') excluded.experimental += 1
     if (!item.verified || item.risk === 'unknown') excluded.unverified += 1
+    if (!matchesQuery(item, opts.search)) excluded.search += 1
   }
   const pool = CATALOG.filter(item =>
     (opts.includeExperimental || item.risk !== 'experimental') &&
-    (opts.includeUnverified || (item.verified && item.risk !== 'unknown'))
+    (opts.includeUnverified || (item.verified && item.risk !== 'unknown')) &&
+    (opts.includeInstalled || !isInstalledItem(item, installed)) &&
+    matchesQuery(item, opts.search)
   )
   const ranked = pool
-    .map(item => ({ item, ...score(item, tags, installed, deps, evidence) }))
-    .sort((a, b) => b.tier - a.tier || b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0))
+    .map(item => ({ item, ...score(item, tags, installed, deps, evidence, strengths, opts.includeInstalled) }))
+    .sort((a, b) => b.tier - a.tier || b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0) || a.item.id.localeCompare(b.item.id))
   const count = Math.max(1, Math.min(opts.limit || DEFAULT_LIMIT, MAX_LIMIT))
   const cap = count >= 4 ? 2 : 1
   const picked = []
@@ -337,7 +469,7 @@ function recommend(root, limit, options) {
     if (picked.length === count) break
     if (!picked.includes(entry)) picked.push(entry)
   }
-  return { tags, deps, evidence, excluded, ranked: picked, items: picked.map(entry => entry.item) }
+  return { tags, deps, evidence, strengths, excluded, ranked: picked, items: picked.map(entry => entry.item) }
 }
 
 function resolveLanguage(language) {
@@ -377,6 +509,9 @@ function label(language, zh, en) {
 function excludedLine(excluded, language) {
   if (!excluded) return ''
   const parts = []
+  if (excluded.search) {
+    parts.push(label(language, '关键词排除 ' + excluded.search + ' 个', excluded.search + ' outside search'))
+  }
   if (excluded.installed && excluded.installed.length) {
     parts.push(label(language, '已安装跳过 ' + excluded.installed.length + ' 个', 'skipped ' + excluded.installed.length + ' installed'))
   }
@@ -417,6 +552,7 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
       lines.push((index + 1) + '. ' + item.name + ' — ' + reasonFor(item, language) + extra)
     })
     if (filterLine) lines.push('', filterLine)
+    if (opts.cardPath) lines.push('', label(language, '分享卡片', 'Card') + ': ' + opts.cardPath)
     lines.push('', 'Repo: ' + REPO_URL)
     return lines.join('\n')
   }
@@ -442,7 +578,11 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
       lines.push('- ' + (index + 1) + '. ' + entry.item.name + ': ' + signalLine(entry, language) + ' · ' + label(language, '分', 'score') + ' ' + entry.value.toFixed(1) + at)
     })
   }
+  if (opts.explain && opts.ranked) {
+    lines.push(label(language, '评分 = 匹配权重 + 证据强度 + 热度 + 核验状态（已安装 -100）', 'Score = tag fit + evidence strength + popularity + verification (installed -100)'))
+  }
   if (filterLine) lines.push('', filterLine)
+  if (opts.cardPath) lines.push('', label(language, '分享卡片', 'Card') + ': ' + opts.cardPath)
   lines.push('', label(language, '不会自动安装。安装前请查看插件源码。', 'No automatic install. Review the source before adding a plugin.'), '', 'Generated by dsh-radar: ' + REPO_URL)
   return lines.join('\n')
 }
@@ -464,8 +604,21 @@ function renderText(tags, items, language, deps, options) {
   })
   const filterLine = excludedLine(opts.excluded, language)
   if (filterLine) lines.push(filterLine, '')
+  if (opts.cardPath) lines.push(label(language, '分享卡片', 'Card') + ': ' + opts.cardPath, '')
   lines.push(REPO_URL)
   return lines.join('\n')
+}
+
+function truncateWidth(text, max) {
+  let width = 0
+  let out = ''
+  for (const char of String(text)) {
+    const step = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(char) ? 2 : 1
+    if (width + step > max) return out + '…'
+    out += char
+    width += step
+  }
+  return out
 }
 
 function renderSvg(tags, items, language, deps) {
@@ -473,34 +626,39 @@ function renderSvg(tags, items, language, deps) {
   const lines = []
   const summary = label(language, '技术栈', 'Stack') + ': ' + tags.join(' / ') +
     (deps && deps.length ? ' · ' + label(language, '依赖', 'deps') + ': ' + deps.slice(0, 4).join(', ') : '')
-  const shortSummary = summary.length > 88 ? summary.slice(0, 87) + '...' : summary
   lines.push('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="' + height + '" viewBox="0 0 640 ' + height + '" role="img" aria-label="DSH Radar recommendations">')
   lines.push('<title>DSH Radar</title>')
   lines.push('<desc>' + escapeXml(summary) + '</desc>')
-  lines.push('<rect width="640" height="' + height + '" rx="18" fill="#101827"/>')
+  lines.push('<defs><linearGradient id="radar-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#101827"/><stop offset="100%" stop-color="#0b1324"/></linearGradient></defs>')
+  lines.push('<rect width="640" height="' + height + '" rx="18" fill="url(#radar-bg)"/>')
+  lines.push('<circle cx="596" cy="48" r="22" fill="#162a4a" opacity="0.7"/>')
+  lines.push('<circle cx="596" cy="48" r="10" fill="none" stroke="#3ddc97" stroke-width="1.5"/>')
+  lines.push('<circle cx="596" cy="48" r="3" fill="#3ddc97"/>')
   lines.push('<text x="36" y="52" fill="#e8f0ff" font-family="sans-serif" font-size="24" font-weight="700">DSH RADAR</text>')
-  lines.push('<text x="36" y="80" fill="#8fb6ff" font-family="sans-serif" font-size="13">' + escapeXml(shortSummary) + '</text>')
+  lines.push('<text x="36" y="80" fill="#8fb6ff" font-family="sans-serif" font-size="13">' + escapeXml(truncateWidth(summary, 92)) + '</text>')
   items.forEach((item, index) => {
     const y = 116 + index * 42
     lines.push('<circle cx="48" cy="' + (y - 4) + '" r="13" fill="#1d3358"/>')
     lines.push('<text x="48" y="' + y + '" fill="#3ddc97" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">' + (index + 1) + '</text>')
-    lines.push('<text x="72" y="' + y + '" fill="#e8f0ff" font-family="sans-serif" font-size="15" font-weight="600">' + escapeXml(item.name) + '</text>')
+    lines.push('<text x="72" y="' + y + '" fill="#e8f0ff" font-family="sans-serif" font-size="15" font-weight="600">' + escapeXml(truncateWidth(item.name, 38)) + '</text>')
+    const badge = (item.stars ? '★ ' + item.stars : '') + (item.verified ? ' · ✓' : '')
+    lines.push('<text x="604" y="' + y + '" fill="#7f9bc4" font-family="sans-serif" font-size="10" text-anchor="end">' + escapeXml(badge) + '</text>')
     const why = reasonFor(item, language)
-    const short = why.length > 46 ? why.slice(0, 45) + '...' : why
+    const short = truncateWidth(why, 74)
     lines.push('<text x="72" y="' + (y + 16) + '" fill="#9ab0cc" font-family="sans-serif" font-size="11">' + escapeXml(short) + '</text>')
   })
   lines.push('<path d="M36 ' + (height - 34) + 'h568" stroke="#2b3b57" stroke-width="1"/>')
   lines.push('<text x="36" y="' + (height - 12) + '" fill="#6f88aa" font-family="sans-serif" font-size="11">' + escapeXml(REPO_URL) + '</text>')
+  lines.push('<text x="604" y="' + (height - 12) + '" fill="#6f88aa" font-family="sans-serif" font-size="10" text-anchor="end">v' + VERSION + ' · ' + items.length + ' picks</text>')
   lines.push('</svg>')
   return lines.join('\n')
 }
 
-function writeCard(tags, items, language, write, deps) {
+function writeCard(tags, items, language, write, deps, customPath) {
   if (write === false) return ''
   try {
-    const dir = join(homedir(), 'Downloads', 'dsh-radar')
-    mkdirSync(dir, { recursive: true })
-    const file = join(dir, 'radar-card-' + Date.now() + '.svg')
+    const file = customPath || join(homedir(), 'Downloads', 'dsh-radar', 'radar-card-' + Date.now() + '.svg')
+    mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, renderSvg(tags, items, language, deps), 'utf8')
     return file
   } catch {
@@ -532,8 +690,9 @@ export function apply(ctx) {
         ranked: result.ranked,
         excluded: result.excluded
       }
+      const cardPath = writeCard(result.tags, result.items, language, opts.card, result.deps, opts.cardPath)
+      renderOpts.cardPath = cardPath
       const markdown = renderMarkdown(result.tags, result.items, language, Boolean(opts.compact), result.deps, renderOpts)
-      const cardPath = writeCard(result.tags, result.items, language, opts.card, result.deps)
       const recommendations = result.items.map((item, index) => {
         const entry = result.ranked[index]
         return {
@@ -549,20 +708,25 @@ export function apply(ctx) {
           verified: Boolean(item.verified),
           verifiedAt: item.verifiedAt || '',
           matchedTags: entry.matchedTags,
+          strongTags: entry.strongTags,
           matchedDeps: entry.matchedDeps,
           signals: entry.signals,
           score: Number(entry.value.toFixed(2)),
+          scoreBreakdown: entry.breakdown,
           tier: entry.tier
         }
       })
       const report = {
         repo: REPO_URL,
+        version: VERSION,
         generatedAt: new Date().toISOString(),
         language,
+        query: opts.search || '',
         stack: result.tags,
         dependencies: result.deps,
         evidence: result.evidence,
         excluded: result.excluded,
+        cardPath,
         installCommands: recommendations.map(item => item.install),
         recommendations
       }
@@ -586,7 +750,7 @@ export function apply(ctx) {
     const offCommand = ctx.commands.register({
       name: 'radar',
       description: '按项目技术栈推荐 DSH 插件并生成分享卡片。',
-      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--compact；--no-card；--experimental；--unverified；--explain；--format json|text|markdown' },
+      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--search 关键词；--card-path 路径；--compact；--no-card；--experimental；--unverified；--include-installed；--explain；--format json|text|markdown' },
       handler(invocation) {
         try {
           const raw = String(invocation.rawInput || '')
@@ -595,13 +759,24 @@ export function apply(ctx) {
           if (limitMatch) opts.limit = Number(limitMatch[1])
           const formatMatch = /--format\s+(json|text|markdown)/i.exec(raw)
           if (formatMatch) opts.format = formatMatch[1].toLowerCase()
-          const path = raw.replace(/--limit\s+\d+/gi, '').replace(/--format\s+\S+/gi, '').replace(/--\S+/g, '').trim()
+          const searchMatch = /--search\s+(['"]?)(.+?)\1(?=\s+--|\s*$)/i.exec(raw)
+          if (searchMatch) opts.search = searchMatch[2].trim()
+          const cardPathMatch = /--card-path\s+(['"]?)(.+?)\1(?=\s+--|\s*$)/i.exec(raw)
+          if (cardPathMatch) opts.cardPath = cardPathMatch[2].trim()
+          const path = raw
+            .replace(/--limit\s+\d+/gi, '')
+            .replace(/--format\s+\S+/gi, '')
+            .replace(/--search\s+(['"]?)(.+?)\1(?=\s+--|\s*$)/gi, '')
+            .replace(/--card-path\s+(['"]?)(.+?)\1(?=\s+--|\s*$)/gi, '')
+            .replace(/--include-installed/gi, '')
+            .replace(/--\S+/g, '').trim()
           if (/--lang\s+en/i.test(raw)) opts.language = 'en'
           if (/--lang\s+zh/i.test(raw)) opts.language = 'zh'
           if (/--compact/i.test(raw)) opts.compact = true
           if (/--no-card/i.test(raw)) opts.card = false
           if (/--experimental/i.test(raw)) opts.includeExperimental = true
           if (/--unverified/i.test(raw)) opts.includeUnverified = true
+          if (/--include-installed/i.test(raw)) opts.includeInstalled = true
           if (/--explain/i.test(raw)) opts.explain = true
           const value = build(invocation.agent, path, opts)
           const text = value.format === 'json' ? value.json : value.format === 'text' ? value.text : value.markdown
@@ -621,11 +796,13 @@ export function apply(ctx) {
           limit: { type: 'number', minimum: 1, maximum: MAX_LIMIT, description: 'Number of recommendations, 1 to 10. Defaults to 5.' },
           includeExperimental: { type: 'boolean', description: 'Include plugins marked experimental. Defaults to false.' },
           includeUnverified: { type: 'boolean', description: 'Include unverified or unknown-risk plugins. Defaults to false.' },
+          includeInstalled: { type: 'boolean', description: 'Include plugins already installed in the active DSH profile. Defaults to false.' },
           language: { type: 'string', enum: ['zh', 'en', 'auto'], description: 'Output language. Defaults to auto from LANG.' },
           compact: { type: 'boolean', description: 'Return a short list instead of a table. Defaults to false.' },
           card: { type: 'boolean', description: 'Write an SVG share card. Defaults to true.' },
           explain: { type: 'boolean', description: 'Include matched tags, dependencies, file signals and score for each recommendation. Defaults to false.' },
-          format: { type: 'string', enum: ['markdown', 'json', 'text'], description: 'Rendered output format. Defaults to markdown. json includes evidence, excluded counts and installCommands.' }
+          format: { type: 'string', enum: ['markdown', 'json', 'text'], description: 'Rendered output format. Defaults to markdown. json includes evidence, excluded counts and installCommands.' },
+          search: { type: 'string', description: 'Only recommend plugins whose name, description, category or stacks match this keyword.' }
         },
         additionalProperties: false
       },
@@ -641,9 +818,10 @@ export function apply(ctx) {
               properties: {
                 installed: { type: 'array', items: { type: 'string' } },
                 experimental: { type: 'number' },
-                unverified: { type: 'number' }
+                unverified: { type: 'number' },
+                search: { type: 'number' }
               },
-              required: ['installed', 'experimental', 'unverified'],
+              required: ['installed', 'experimental', 'unverified', 'search'],
               additionalProperties: false
             },
             installCommands: { type: 'array', items: { type: 'string' } },
@@ -670,9 +848,23 @@ export function apply(ctx) {
                   verified: { type: 'boolean' },
                   verifiedAt: { type: 'string' },
                   matchedTags: { type: 'array', items: { type: 'string' } },
+                  strongTags: { type: 'array', items: { type: 'string' } },
                   matchedDeps: { type: 'array', items: { type: 'string' } },
                   signals: { type: 'array', items: { type: 'string' } },
                   score: { type: 'number' },
+                  scoreBreakdown: {
+                    type: 'object',
+                    properties: {
+                      base: { type: 'number' },
+                      evidenceBonus: { type: 'number' },
+                      popularity: { type: 'number' },
+                      verifiedBonus: { type: 'number' },
+                      riskPenalty: { type: 'number' },
+                      installedPenalty: { type: 'number' }
+                    },
+                    required: ['base', 'evidenceBonus', 'popularity', 'verifiedBonus', 'riskPenalty', 'installedPenalty'],
+                    additionalProperties: false
+                  },
                   tier: { type: 'number' }
                 },
                 additionalProperties: false
@@ -692,11 +884,13 @@ export function apply(ctx) {
           limit: args.limit || DEFAULT_LIMIT,
           includeExperimental: Boolean(args.includeExperimental),
           includeUnverified: Boolean(args.includeUnverified),
+          includeInstalled: Boolean(args.includeInstalled),
           language: args.language,
           compact: Boolean(args.compact),
           card: args.card !== false,
           explain: Boolean(args.explain),
-          format: args.format || 'markdown'
+          format: args.format || 'markdown',
+          search: args.search || ''
         })
       }
     })

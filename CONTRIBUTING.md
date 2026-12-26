@@ -8,7 +8,7 @@ Open a PR against catalog.json with one object:
 - id: lowercase kebab-case, unique
 - name: display name
 - repo: public source URL
-- stacks: array such as all, node, frontend, python, go, rust, devops, security, agent, windows
+- stacks: array from the catalog vocabulary, e.g. all, node, frontend, python, go, rust, docker, kubernetes, database, docs, test, browser, security, devops, agent, windows
 - category: short Chinese or English label
 - why: one sentence explaining why it fits a stack
 - source: GitHub 已核验 or dsh.so 收录
@@ -22,11 +22,13 @@ Open a PR against catalog.json with one object:
 Do not submit plugins that read credentials without a documented necessity, and do not submit forked copies of an existing entry.
 
 ## Run checks
-Use the DSH runtime node:
+With Node.js 22 or newer:
 
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/probe.mjs
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/verify-catalog.mjs
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/verify-catalog.mjs --online
-./scripts/package.sh
+```bash
+npm test
+npm run verify:catalog
+npm run verify:catalog -- --online
+npm run package
+```
 
-All must pass before merge. `--online` queries the GitHub API and warns about archived repos, dead links, or star counts that drifted more than 20%; set GITHUB_TOKEN to avoid the unauthenticated rate limit, and use `--update` to refresh stars and verifiedAt.
+All must pass before merge. `--online` queries the GitHub API and reports 404 repos, archived repos, star drift over 20% and stale `verifiedAt`; set `GITHUB_TOKEN` to avoid the unauthenticated rate limit, `--update` refreshes stars and dates, `--strict-stale` makes staleness fail the command, and `--format json` emits machine-readable output for CI. The same checks run automatically in GitHub Actions on every push and pull request.

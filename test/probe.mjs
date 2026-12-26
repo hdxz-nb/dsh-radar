@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, inject } from '../index.js'
@@ -79,8 +79,10 @@ const catalog = JSON.parse(readFileSync(new URL('../catalog.json', import.meta.u
 const safeNames = new Set(catalog.filter(x => x.verified && x.risk === 'low').map(x => x.name))
 const defaultFive = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.ok(defaultFive.recommendations.every(x => safeNames.has(x.name)))
-const widened = await tool.execute({ limit: 10, includeUnverified: true, card: false }, { agent, signal })
+const widened = await tool.execute({ limit: 10, includeUnverified: true, search: 'Wallpaper', card: false }, { agent, signal })
 assert.ok(widened.recommendations.some(x => !safeNames.has(x.name)))
+const strictSearch = await tool.execute({ limit: 10, search: 'Wallpaper', card: false }, { agent, signal })
+assert.equal(strictSearch.recommendations.length, 0)
 
 // category diversity caps
 const categoryOf = name => catalog.find(x => x.name === name).category
@@ -138,7 +140,7 @@ probeRoot = pyRoot
 const py = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.deepEqual(py.dependencies, ['fastapi', 'pandas', 'pytest'])
 assert.match(py.markdown, /Detected dependencies: fastapi, pandas, pytest/)
-assert.ok(py.stack.includes('python-web'))
+assert.ok(py.stack.includes('python'))
 assert.ok(py.stack.includes('data'))
 assert.ok(py.stack.includes('test'))
 assert.equal(py.recommendations[0].name, 'DSH Python Env')
@@ -147,7 +149,7 @@ assert.match(readFileSync(pyCard.cardPath, 'utf8'), /deps: fastapi, pandas/)
 probeRoot = poetryRoot
 const poetry = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.deepEqual(poetry.dependencies, ['fastapi', 'pandas'])
-assert.ok(poetry.stack.includes('python-web') && poetry.stack.includes('data'))
+assert.ok(poetry.stack.includes('python') && poetry.stack.includes('data'))
 probeRoot = pep621Root
 const pep621 = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.deepEqual(pep621.dependencies, ['django', 'scikit-learn'])
@@ -214,6 +216,79 @@ assert.equal(svgRectHeight, height)
 
 // catalog freshness metadata
 assert.ok(catalog.filter(x => x.verified).every(x => /^\d{4}-\d{2}-\d{2}$/.test(x.verifiedAt)))
+
+// v2: strong-evidence gating (doc-only mentions must not outrank real manifests)
+probeRoot = stackRoot({ 'README.md': '# Demo\nUses React, Next.js, Vue, Kubernetes, FastAPI, Docker Compose.\n' })
+const docOnly = await tool.execute({ limit: 10, card: false }, { agent, signal })
+assert.ok(docOnly.recommendations.every(x => x.tier === 0))
+assert.ok(docOnly.stack.includes('frontend'))
+assert.ok(docOnly.recommendations.some(x => x.name === 'DSH Market'))
+
+// v2: expanded stack vocabulary (docker, kubernetes, database, docs, test, browser, security)
+probeRoot = stackRoot({
+  'Dockerfile': 'FROM node:22\n',
+  'Chart.yaml': 'apiVersion: v2\n',
+  'schema.sql': 'CREATE TABLE t (id int);\n',
+  'package.json': JSON.stringify({ devDependencies: { playwright: '^1', vitest: '^2', helmet: '^7' } }),
+  'docs/guide.md': '# Guide\n',
+  'mkdocs.yml': 'site_name: Guide\n'
+})
+const infra = await tool.execute({ limit: 10, card: false }, { agent, signal })
+for (const tag of ['docker', 'kubernetes', 'database', 'docs', 'test', 'browser', 'security']) {
+  assert.ok(infra.stack.includes(tag), 'missing tag ' + tag)
+}
+assert.ok(infra.recommendations.some(x => x.name === 'DSH Docker Panel'))
+assert.ok(infra.recommendations.some(x => x.name === 'DSH Ops'))
+const categoryCounts = {}
+for (const item of infra.recommendations) categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1
+assert.ok(Object.values(categoryCounts).every(count => count <= 2), 'category cap exceeded')
+const kube = await tool.execute({ limit: 5, search: 'Kube', card: false }, { agent, signal })
+assert.ok(kube.recommendations.some(x => x.name === 'DSH Kube'))
+
+// v2: installed exclusion and opt-in
+const profileDir = mkdtempSync(join(tmpdir(), 'dsh-profile-'))
+writeFileSync(join(profileDir, 'cordis.patch.yml'), '- id: dsh-docker\n  name: dsh-docker\n')
+process.env.DSH_PROFILE_DIR = profileDir
+probeRoot = stackRoot({ 'Dockerfile': 'FROM node:22\n' })
+const withoutInstalled = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(!withoutInstalled.recommendations.some(x => x.name === 'DSH Docker Panel'))
+assert.ok(withoutInstalled.excluded.installed.includes('DSH Docker Panel'))
+const withInstalled = await tool.execute({ limit: 30, includeInstalled: true, card: false }, { agent, signal })
+assert.ok(withInstalled.recommendations.some(x => x.name === 'DSH Docker Panel'))
+if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR
+else process.env.DSH_PROFILE_DIR = previousProfile
+
+// v2: search, custom card path, cardPath visibility and score breakdown
+const found = await tool.execute({ limit: 5, search: 'SQL', card: true }, { agent, signal })
+assert.ok(found.recommendations.some(x => x.name === 'DSH SQL'))
+assert.ok(found.excluded.search >= 50)
+assert.ok(found.cardPath && existsSync(found.cardPath))
+assert.match(found.markdown, /分享卡片|Card:/)
+assert.ok(found.recommendations[0].scoreBreakdown)
+assert.equal(typeof found.recommendations[0].scoreBreakdown.evidenceBonus, 'number')
+const parsedV2 = JSON.parse(found.json)
+assert.equal(parsedV2.version, '0.2.0')
+assert.equal(parsedV2.query, 'SQL')
+assert.equal(parsedV2.cardPath, found.cardPath)
+const customDir = mkdtempSync(join(tmpdir(), 'dsh-card-'))
+const customCard = join(customDir, 'nested', 'card.svg')
+const custom = command.handler({ agent, rawInput: '--search "Docker Panel" --card-path "' + customCard + '"', attachments: [], signal })
+assert.equal(custom.kind, 'success')
+assert.ok(existsSync(customCard))
+assert.match(readFileSync(customCard, 'utf8'), /<title>DSH Radar<\/title>/)
+assert.match(custom.text, /分享卡片|Card:/)
+
+// v2: symlink escape guard and malformed manifests
+probeRoot = stackRoot({ 'requirements.txt': 'fastapi\n' })
+const outside = join(mkdtempSync(join(tmpdir(), 'dsh-outside-')), 'package.json')
+writeFileSync(outside, JSON.stringify({ dependencies: { react: '^18.0.0' } }))
+symlinkSync(outside, join(probeRoot, 'package.json'))
+const guarded = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.equal(guarded.dependencies.includes('react'), false)
+assert.deepEqual(guarded.dependencies, ['fastapi'])
+probeRoot = stackRoot({ 'package.json': '{ invalid json', 'go.mod': 'require (\n  github.com/gin-gonic/gin v1.9.0\n)\n', 'Cargo.toml': '[dependencies]\nserde = "1"\n' })
+const malformed = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(malformed.stack.includes('go') && malformed.stack.includes('rust'))
 
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
