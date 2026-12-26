@@ -2,7 +2,11 @@
 
 **37,000+ DSH plugins. Here are the five your project actually needs.**
 
+![Example radar card](docs/preview.svg)
+
 `dsh-radar` scans the current workspace stack and recommends verified DeepSeek Harness plugins with a one-line reason for each. It writes a self-contained SVG card you can share, and it never installs anything or phones home.
+
+> If this saves you time, please ⭐ **Star** the repo — it is the easiest way to help more DSH users find it.
 
 ## Install
 
@@ -38,7 +42,7 @@ Both paths return markdown and plain text. When cards are enabled they are writt
 ~/Downloads/dsh-radar/radar-card-<timestamp>.svg
 ```
 
-The card contains the detected stack, the five picks with short reasons, and this repository URL. Post it with `#DSHRadar` — that is the whole growth loop.
+The card contains the detected stack, the five picks with short reasons, and this repository URL. Post it with `#DSHRadar` — that is the whole growth loop. If you share a card, a repo Star is always welcome.
 
 ## What it detects
 

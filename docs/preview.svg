@@ -1,25 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
-  <rect width="640" height="300" rx="18" fill="#101827"/>
-  <rect x="36" y="34" width="168" height="232" rx="14" fill="#182338" stroke="#2b3b57"/>
-  <rect x="58" y="58" width="76" height="12" rx="6" fill="#4d8dff"/>
-  <rect x="58" y="86" width="112" height="20" rx="10" fill="#24365a"/>
-  <rect x="58" y="116" width="92" height="20" rx="10" fill="#24365a"/>
-  <rect x="58" y="146" width="122" height="20" rx="10" fill="#24365a"/>
-  <rect x="58" y="176" width="84" height="20" rx="10" fill="#24365a"/>
-  <path d="M218 150h44" stroke="#3ddc97" stroke-width="4" stroke-linecap="round"/>
-  <path d="M252 142l12 8-12 8" fill="none" stroke="#3ddc97" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="334" cy="150" r="62" fill="none" stroke="#3ddc97" stroke-width="3" opacity="0.75"/>
-  <circle cx="334" cy="150" r="40" fill="none" stroke="#4d8dff" stroke-width="3" opacity="0.75"/>
-  <path d="M334 150V96L378 120" fill="none" stroke="#d8e6ff" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="334" cy="150" r="7" fill="#3ddc97"/>
-  <circle cx="378" cy="101" r="5" fill="#ffcc66"/>
-  <path d="M420 150h34" stroke="#3ddc97" stroke-width="4" stroke-linecap="round"/>
-  <path d="M444 142l12 8-12 8" fill="none" stroke="#3ddc97" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="466" y="34" width="138" height="232" rx="14" fill="#182338" stroke="#2b3b57"/>
-  <rect x="486" y="58" width="98" height="12" rx="6" fill="#3ddc97"/>
-  <rect x="486" y="86" width="98" height="26" rx="8" fill="#24365a"/>
-  <rect x="486" y="122" width="98" height="26" rx="8" fill="#24365a"/>
-  <rect x="486" y="158" width="98" height="26" rx="8" fill="#24365a"/>
-  <rect x="486" y="194" width="98" height="26" rx="8" fill="#24365a"/>
-  <rect x="486" y="230" width="98" height="20" rx="8" fill="#24365a"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-label="DSH Radar recommendations">
+<title>DSH Radar</title>
+<desc>技术栈: general</desc>
+<rect width="640" height="360" rx="18" fill="#101827"/>
+<text x="36" y="52" fill="#e8f0ff" font-family="sans-serif" font-size="24" font-weight="700">DSH RADAR</text>
+<text x="36" y="80" fill="#8fb6ff" font-family="sans-serif" font-size="13">技术栈: general</text>
+<circle cx="48" cy="112" r="13" fill="#1d3358"/>
+<text x="48" y="116" fill="#3ddc97" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">1</text>
+<text x="72" y="116" fill="#e8f0ff" font-family="sans-serif" font-size="15" font-weight="600">DSH Desktop Next</text>
+<text x="72" y="132" fill="#9ab0cc" font-family="sans-serif" font-size="11">社区桌面客户端，带 Profiles、远程控制与社区市场</text>
+<circle cx="48" cy="154" r="13" fill="#1d3358"/>
+<text x="48" y="158" fill="#3ddc97" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">2</text>
+<text x="72" y="158" fill="#e8f0ff" font-family="sans-serif" font-size="15" font-weight="600">Awesome DSH Plugin</text>
+<text x="72" y="174" fill="#9ab0cc" font-family="sans-serif" font-size="11">最全的 DSH 插件 awesome 清单，适合首次扫盲</text>
+<circle cx="48" cy="196" r="13" fill="#1d3358"/>
+<text x="48" y="200" fill="#3ddc97" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">3</text>
+<text x="72" y="200" fill="#e8f0ff" font-family="sans-serif" font-size="15" font-weight="600">DSH Market</text>
+<text x="72" y="216" fill="#9ab0cc" font-family="sans-serif" font-size="11">官方社区市场客户端，发现并安装插件</text>
+<circle cx="48" cy="238" r="13" fill="#1d3358"/>
+<text x="48" y="242" fill="#3ddc97" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">4</text>
+<text x="72" y="242" fill="#e8f0ff" font-family="sans-serif" font-size="15" font-weight="600">DS-Bot</text>
+<text x="72" y="258" fill="#9ab0cc" font-family="sans-serif" font-size="11">持久化机器人团队，晚入场但仍高速增长</text>
+<circle cx="48" cy="280" r="13" fill="#1d3358"/>
+<text x="48" y="284" fill="#3ddc97" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">5</text>
+<text x="72" y="284" fill="#e8f0ff" font-family="sans-serif" font-size="15" font-weight="600">DSH Ops</text>
+<text x="72" y="300" fill="#9ab0cc" font-family="sans-serif" font-size="11">综合效率与 token 优化工具集</text>
+<path d="M36 326h568" stroke="#2b3b57" stroke-width="1"/>
+<text x="36" y="348" fill="#6f88aa" font-family="sans-serif" font-size="11">https://github.com/hdxz-nb/dsh-radar</text>
 </svg>
