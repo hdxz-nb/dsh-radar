@@ -123,28 +123,48 @@ function installedNames() {
 }
 
 function score(item, tags, installed) {
-  let value = 0
+  const specificTags = (item.stacks || []).filter(tag => tag !== 'all')
+  const specific = specificTags.filter(tag => tags.includes(tag)).length
+  let generic = 0
   for (const tag of item.stacks || []) {
-    if (tag === 'all') value += 2
-    else if (tags.includes(tag)) value += 6
+    if (tag === 'all') generic = 1
   }
+  let value = specific > 0 ? 8 + 12 / specificTags.length : generic * 0.5
   value += Math.min(3, Math.log10(1 + (item.stars || 0)))
   if (item.verified) value += 1
   if (item.risk === 'unknown') value -= 2
   const repoName = String(item.repo || '').split('/').pop().toLowerCase()
   if (installed.has(String(item.id || '').toLowerCase()) || installed.has(repoName) || installed.has(String(item.name || '').toLowerCase())) value -= 100
-  return value
+  return { tier: specific > 0 ? 1 : 0, value }
 }
 
-function recommend(root, limit, includeExperimental) {
+function recommend(root, limit, options) {
+  const opts = options || {}
   const tags = detectStack(root)
   const installed = installedNames()
-  const pool = CATALOG.filter(item => includeExperimental || item.risk !== 'experimental')
+  const pool = CATALOG.filter(item =>
+    (opts.includeExperimental || item.risk !== 'experimental') &&
+    (opts.includeUnverified || (item.verified && item.risk !== 'unknown'))
+  )
   const ranked = pool
-    .map(item => ({ item, value: score(item, tags, installed) }))
-    .sort((a, b) => b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0))
-  const count = Math.max(1, Math.min(limit || DEFAULT_LIMIT, MAX_LIMIT))
-  return { tags, items: ranked.slice(0, count).map(entry => entry.item) }
+    .map(item => ({ item, ...score(item, tags, installed) }))
+    .sort((a, b) => b.tier - a.tier || b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0))
+  const count = Math.max(1, Math.min(opts.limit || DEFAULT_LIMIT, MAX_LIMIT))
+  const cap = count >= 4 ? 2 : 1
+  const picked = []
+  const used = new Map()
+  for (const entry of ranked) {
+    const cat = String(entry.item.category || '')
+    if ((used.get(cat) || 0) >= cap) continue
+    picked.push(entry.item)
+    used.set(cat, (used.get(cat) || 0) + 1)
+    if (picked.length === count) break
+  }
+  for (const entry of ranked) {
+    if (picked.length === count) break
+    if (!picked.includes(entry.item)) picked.push(entry.item)
+  }
+  return { tags, items: picked }
 }
 
 function resolveLanguage(language) {
@@ -220,8 +240,9 @@ function renderText(tags, items, language) {
 }
 
 function renderSvg(tags, items, language) {
+  const height = 150 + items.length * 42
   const lines = []
-  lines.push('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-label="DSH Radar recommendations">')
+  lines.push('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="' + height + '" viewBox="0 0 640 ' + height + '" role="img" aria-label="DSH Radar recommendations">')
   lines.push('<title>DSH Radar</title>')
   lines.push('<desc>' + escapeXml(label(language, '技术栈', 'Stack') + ': ' + tags.join(', ')) + '</desc>')
   lines.push('<rect width="640" height="360" rx="18" fill="#101827"/>')
@@ -236,8 +257,8 @@ function renderSvg(tags, items, language) {
     const short = why.length > 46 ? why.slice(0, 45) + '...' : why
     lines.push('<text x="72" y="' + (y + 16) + '" fill="#9ab0cc" font-family="sans-serif" font-size="11">' + escapeXml(short) + '</text>')
   })
-  lines.push('<path d="M36 326h568" stroke="#2b3b57" stroke-width="1"/>')
-  lines.push('<text x="36" y="348" fill="#6f88aa" font-family="sans-serif" font-size="11">' + escapeXml(REPO_URL) + '</text>')
+  lines.push('<path d="M36 ' + (height - 34) + 'h568" stroke="#2b3b57" stroke-width="1"/>')
+  lines.push('<text x="36" y="' + (height - 12) + '" fill="#6f88aa" font-family="sans-serif" font-size="11">' + escapeXml(REPO_URL) + '</text>')
   lines.push('</svg>')
   return lines.join('\n')
 }
@@ -273,7 +294,7 @@ export function apply(ctx) {
         // Missing or unreadable path: keep the workspace root.
       }
       const language = resolveLanguage(opts.language)
-      const result = recommend(root, opts.limit, opts.includeExperimental)
+      const result = recommend(root, opts.limit, opts)
       const markdown = renderMarkdown(result.tags, result.items, language, Boolean(opts.compact))
       const cardPath = writeCard(result.tags, result.items, language, opts.card)
       return {
@@ -295,16 +316,20 @@ export function apply(ctx) {
     const offCommand = ctx.commands.register({
       name: 'radar',
       description: '按项目技术栈推荐 DSH 插件并生成分享卡片。',
-      input: { hint: '可选：绝对工作区路径；--lang zh|en；--compact；--no-card' },
+      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--compact；--no-card；--experimental；--unverified' },
       handler(invocation) {
         try {
           const raw = String(invocation.rawInput || '')
           const opts = {}
-          const path = raw.replace(/--\S+/g, '').trim()
+          const limitMatch = /--limit\s+(\d+)/i.exec(raw)
+          if (limitMatch) opts.limit = Number(limitMatch[1])
+          const path = raw.replace(/--limit\s+\d+/gi, '').replace(/--\S+/g, '').trim()
           if (/--lang\s+en/i.test(raw)) opts.language = 'en'
           if (/--lang\s+zh/i.test(raw)) opts.language = 'zh'
           if (/--compact/i.test(raw)) opts.compact = true
           if (/--no-card/i.test(raw)) opts.card = false
+          if (/--experimental/i.test(raw)) opts.includeExperimental = true
+          if (/--unverified/i.test(raw)) opts.includeUnverified = true
           const value = build(invocation.agent, path, opts)
           return { kind: 'success', text: value.markdown }
         } catch (error) {
@@ -315,12 +340,13 @@ export function apply(ctx) {
 
     const offTool = ctx.tools.register({
       name: 'radar_recommend',
-      description: 'Scan the current workspace stack and recommend verified DSH plugins. Returns markdown, plain text and a local SVG card path. Does not install anything.',
+      description: 'Scan the current workspace stack and recommend verified, low-risk DSH plugins. Returns markdown, plain text and a local SVG card path. Does not install anything.',
       parameters: {
         type: 'object',
         properties: {
           limit: { type: 'number', minimum: 1, maximum: MAX_LIMIT, description: 'Number of recommendations, 1 to 10. Defaults to 5.' },
           includeExperimental: { type: 'boolean', description: 'Include plugins marked experimental. Defaults to false.' },
+          includeUnverified: { type: 'boolean', description: 'Include unverified or unknown-risk plugins. Defaults to false.' },
           language: { type: 'string', enum: ['zh', 'en', 'auto'], description: 'Output language. Defaults to auto from LANG.' },
           compact: { type: 'boolean', description: 'Return a short list instead of a table. Defaults to false.' },
           card: { type: 'boolean', description: 'Write an SVG share card. Defaults to true.' }
@@ -362,6 +388,7 @@ export function apply(ctx) {
         return build(exec.agent, '', {
           limit: args.limit || DEFAULT_LIMIT,
           includeExperimental: Boolean(args.includeExperimental),
+          includeUnverified: Boolean(args.includeUnverified),
           language: args.language,
           compact: Boolean(args.compact),
           card: args.card !== false

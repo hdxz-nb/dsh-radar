@@ -73,6 +73,31 @@ assert.equal(withFile.kind, 'success')
 assert.equal(withFile.text, withDir.text)
 assert.match(withFile.text, /node/)
 
+// default pool: verified + low risk only; explicit opt-in widens it
+const catalog = JSON.parse(readFileSync(new URL('../catalog.json', import.meta.url), 'utf8'))
+const safeNames = new Set(catalog.filter(x => x.verified && x.risk === 'low').map(x => x.name))
+const defaultFive = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(defaultFive.recommendations.every(x => safeNames.has(x.name)))
+const widened = await tool.execute({ limit: 10, includeUnverified: true, card: false }, { agent, signal })
+assert.ok(widened.recommendations.some(x => !safeNames.has(x.name)))
+
+// category diversity caps
+const categoryOf = name => catalog.find(x => x.name === name).category
+const cat5 = defaultFive.recommendations.map(x => categoryOf(x.name))
+assert.ok(cat5.every(cat => cat5.filter(c => c === cat).length <= 2))
+const three = await tool.execute({ limit: 3, card: false }, { agent, signal })
+assert.equal(new Set(three.recommendations.map(x => categoryOf(x.name))).size, 3)
+
+// command flags and dynamic SVG height
+const cmdFlags = command.handler({ agent, rawInput: '--limit 3 --experimental --unverified --no-card --lang zh', attachments: [], signal })
+assert.equal(cmdFlags.kind, 'success')
+assert.equal(cmdFlags.text.split('\n').filter(l => /^\| \d+ \|/.test(l)).length, 3)
+const ten = await tool.execute({ limit: 10 }, { agent, signal })
+const svg = readFileSync(ten.cardPath, 'utf8')
+const height = Number(/height="(\d+)"/.exec(svg)[1])
+assert.ok(height >= 150 + 10 * 42)
+assert.match(svg, new RegExp('y="' + (height - 12) + '"'))
+
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
 console.log('probe ok: all checks passed')
