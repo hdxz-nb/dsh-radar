@@ -492,11 +492,13 @@ function recommend(root, limit, options) {
     .sort((a, b) => b.tier - a.tier || b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0) || a.item.id.localeCompare(b.item.id))
   const count = Math.max(1, Math.min(opts.limit || DEFAULT_LIMIT, MAX_LIMIT))
   const cap = count >= 4 ? 2 : 1
+  const genericMetaCategories = new Set(['清单', '桌面', '市场', '发现', '预设', 'List', 'Desktop', 'Market', 'Discovery', 'Preset'])
   const picked = []
   const used = new Map()
   for (const entry of ranked) {
     const cat = String(entry.item.category || '')
-    if ((used.get(cat) || 0) >= cap) continue
+    const categoryCap = entry.tier === 0 && genericMetaCategories.has(cat) ? 1 : cap
+    if ((used.get(cat) || 0) >= categoryCap) continue
     picked.push(entry)
     used.set(cat, (used.get(cat) || 0) + 1)
     if (picked.length === count) break

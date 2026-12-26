@@ -96,9 +96,9 @@ const catalog = JSON.parse(readFileSync(new URL('../catalog.json', import.meta.u
 const safeNames = new Set(catalog.filter(x => x.verified && x.risk === 'low').map(x => x.name))
 const defaultFive = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.ok(defaultFive.recommendations.every(x => safeNames.has(x.name)))
-const widened = await tool.execute({ limit: 10, includeUnverified: true, search: 'Wallpaper', card: false }, { agent, signal })
+const widened = await tool.execute({ limit: 10, includeUnverified: true, search: 'Aegis', card: false }, { agent, signal })
 assert.ok(widened.recommendations.some(x => !safeNames.has(x.name)))
-const strictSearch = await tool.execute({ limit: 10, search: 'Wallpaper', card: false }, { agent, signal })
+const strictSearch = await tool.execute({ limit: 10, search: 'Aegis', card: false }, { agent, signal })
 assert.equal(strictSearch.recommendations.length, 0)
 
 // category diversity caps
@@ -191,7 +191,7 @@ probeRoot = pkgRoot
 const pkg = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.deepEqual(pkg.dependencies, ['@nestjs/core', 'vitest'])
 assert.ok(pkg.stack.includes('test'))
-assert.ok(rs.recommendations.slice(0, 3).some(x => ['Martty', 'DSH Bash Native'].includes(x.name)))
+assert.ok(rs.recommendations.slice(0, 3).some(x => ['Martty', 'DSH Bash Native', 'Olem'].includes(x.name)))
 assert.notEqual(rs.recommendations[0].name, py.recommendations[0].name)
 assert.notEqual(go.recommendations[0].name, py.recommendations[0].name)
 probeRoot = process.cwd()
