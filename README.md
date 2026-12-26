@@ -42,7 +42,7 @@ The card contains the detected stack, the five picks with short reasons, and thi
 
 ## What it detects
 
-Project files are parsed rather than guessed: `package.json` dependencies and devDependencies are read as JSON, source-file extensions are sampled up to two directory levels deep, and lockfiles, `tsconfig.json`, Python/Go/Rust/Java manifests, Docker and CI files are recognized. The first bytes of `AGENTS.md`, `CLAUDE.md`, and `README.md` are also read. All reads are bounded and local.
+Project files are parsed rather than guessed: dependencies are extracted from `package.json` (JSON), `requirements.txt` / `pyproject.toml` / `Pipfile` / `setup.py`, `go.mod`, and `Cargo.toml`, then mapped to stack tags such as `react`, `data`, `test`, and `terminal`. Source-file extensions are sampled up to two directory levels deep, and lockfiles, `tsconfig.json`, Python/Go/Rust/Java manifests, Docker and CI files are recognized. The first bytes of `AGENTS.md`, `CLAUDE.md`, and `README.md` are also read. All reads are bounded and local.
 
 The SVG card includes a `<title>` and `<desc>` for screen readers. If the Downloads directory is not writable, the tool returns the recommendation without a card instead of failing.
 

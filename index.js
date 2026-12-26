@@ -64,6 +64,55 @@ function parseDependencies(text) {
   }
 }
 
+function parsePyDependencies(text) {
+  const out = new Set()
+  for (const line of text.split(/\r?\n/)) {
+    const clean = line.replace(/#.*$/, '').trim()
+    const match = /^([a-z][a-z0-9_.-]*)\s*(?:[=<>!~;\[]|$)/i.exec(clean)
+    if (match) out.add(match[1].toLowerCase().replace(/_/g, '-'))
+  }
+  for (const match of text.matchAll(/["']([a-z][a-z0-9_.-]*)\s*(?:[=<>!~;]|["'])/gi)) {
+    out.add(match[1].toLowerCase().replace(/_/g, '-'))
+  }
+  return out
+}
+
+function parseGoDependencies(text) {
+  const out = new Set()
+  for (const match of text.matchAll(/^\s*(?:[a-z0-9_.-]+\s+)?([a-z0-9_.-]+\.[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)+)/gmi)) {
+    const parts = match[1].split('/')
+    out.add(parts[parts.length - 1].toLowerCase())
+  }
+  return out
+}
+
+function parseRustDependencies(text) {
+  const out = new Set()
+  let inSection = false
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*\[.*\]/.test(line)) {
+      inSection = /^\s*\[(dependencies|dev-dependencies|build-dependencies)\b/i.test(line)
+      continue
+    }
+    if (!inSection) continue
+    const match = /^\s*([a-z][a-z0-9_-]*)\s*=/.exec(line)
+    if (match) out.add(match[1].toLowerCase())
+  }
+  return out
+}
+
+const DEPENDENCY_TAGS = {
+  next: 'frontend', react: 'react', 'react-dom': 'react', vue: 'vue', svelte: 'svelte',
+  vite: 'frontend', tailwindcss: 'frontend', typescript: 'typescript',
+  express: 'node-web', fastify: 'node-web',
+  fastapi: 'python-web', django: 'python-web', flask: 'python-web',
+  torch: 'data', pytorch: 'data', tensorflow: 'data', transformers: 'data',
+  pandas: 'data', numpy: 'data', scipy: 'data', sklearn: 'data',
+  jupyter: 'data', ipykernel: 'data', langchain: 'agent',
+  gin: 'go-web', cobra: 'cli', axum: 'rust-web', 'actix-web': 'rust-web',
+  ratatui: 'terminal', pytest: 'test', vitest: 'test', jest: 'test'
+}
+
 function detectStack(root) {
   const tags = []
   const add = tag => { if (!tags.includes(tag)) tags.push(tag) }
@@ -72,7 +121,17 @@ function detectStack(root) {
   const has = name => names.has(name)
 
   const packageText = safeText(join(root, 'package.json'), 200000)
-  const deps = parseDependencies(packageText)
+  const pyText = [
+    'requirements.txt', 'pyproject.toml', 'Pipfile', 'setup.py'
+  ].map(name => safeText(join(root, name), 200000)).join('\n')
+  const goText = safeText(join(root, 'go.mod'), 200000)
+  const rustText = safeText(join(root, 'Cargo.toml'), 200000)
+  const deps = new Set([
+    ...parseDependencies(packageText),
+    ...parsePyDependencies(pyText),
+    ...parseGoDependencies(goText),
+    ...parseRustDependencies(rustText)
+  ])
   if (has('package.json')) add('node')
   if (has('pnpm-lock.yaml') || has('package-lock.json') || has('yarn.lock')) add('node')
   if (has('pnpm-workspace.yaml')) add('monorepo')
@@ -104,9 +163,9 @@ function detectStack(root) {
   if (/docker|kubernetes|ci\/cd/.test(guide)) add('devops')
   if (/agent|subagent|workflow/.test(guide)) add('agent')
 
-  const frameworkTags = ['next', 'react', 'vue', 'svelte', 'vite', 'tailwind', 'express', 'fastify', 'nestjs', 'torch', 'tensorflow', 'transformers', 'pandas', 'fastapi', 'django', 'langchain', 'typescript']
   for (const dep of deps) {
-    if (frameworkTags.includes(dep)) add(dep === 'next' ? 'frontend' : dep)
+    const tag = DEPENDENCY_TAGS[dep]
+    if (tag) add(tag)
   }
   return tags.length ? tags : ['general']
 }

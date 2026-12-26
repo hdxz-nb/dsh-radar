@@ -40,7 +40,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 
 ## 识别依据
 
-`package.json` 会按 JSON 解析，读取 dependencies 与 devDependencies；源码后缀会递归采样两层目录；同时识别锁文件、`tsconfig.json`、Python / Go / Rust / Java 项目文件、Docker 与 CI 配置，以及 `AGENTS.md`、`CLAUDE.md`、`README.md` 的开头部分。所有读取都有字节上限，且只发生在本地。
+依赖从 `package.json`（JSON）、`requirements.txt` / `pyproject.toml` / `Pipfile` / `setup.py`、`go.mod` 和 `Cargo.toml` 中提取，映射为 `react`、`data`、`test`、`terminal` 等细粒度技术栈标签；源码后缀会递归采样两层目录；同时识别锁文件、`tsconfig.json`、Python / Go / Rust / Java 项目文件、Docker 与 CI 配置，以及 `AGENTS.md`、`CLAUDE.md`、`README.md` 的开头部分。所有读取都有字节上限，且只发生在本地。
 
 SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Downloads 目录不可写，工具会返回推荐结果而不生成卡片，不会整体失败。
 

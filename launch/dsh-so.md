@@ -5,8 +5,8 @@
 使用方式：在会话里输入 `/radar`，或让智能体调用 `radar_recommend`。
 
 实现说明：
-- 读取 `package.json`、锁文件、`AGENTS.md`、`README.md` 及常见源码后缀识别技术栈，单次读取有字节上限
-- 目录收录 36 条插件，每条标注来源：GitHub 仓库已核验，或 dsh.so 收录
+- 读取 `package.json`、Python 依赖文件、`go.mod`、`Cargo.toml`、锁文件、`AGENTS.md`、`README.md` 及常见源码后缀识别技术栈，单次读取有字节上限
+- 目录收录 58 条插件（默认池 42 条已核验低风险），每条标注来源：GitHub 仓库已核验，或 dsh.so 收录
 - 已安装的插件在推荐时自动跳过
 - 分享卡写入 `~/Downloads/dsh-radar/`
 

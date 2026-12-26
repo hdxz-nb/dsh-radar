@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, inject } from '../index.js'
@@ -9,8 +9,9 @@ assert.deepEqual(inject, ['commands', 'tools', 'workingDirectory'])
 let command
 let tool
 let disposed = false
+let probeRoot = process.cwd()
 const ctx = {
-  workingDirectory: { get: () => process.cwd() },
+  workingDirectory: { get: () => probeRoot },
   commands: { register: definition => { command = definition; return () => {} } },
   tools: { register: definition => { tool = definition; return () => {} } },
   effect: callback => { const cleanup = callback(); return { dispose: () => { cleanup(); disposed = true } } }
@@ -97,6 +98,47 @@ const svg = readFileSync(ten.cardPath, 'utf8')
 const height = Number(/height="(\d+)"/.exec(svg)[1])
 assert.ok(height >= 150 + 10 * 42)
 assert.match(svg, new RegExp('y="' + (height - 12) + '"'))
+
+// dependency parsing drives distinct recommendations per stack
+const stackRoot = (files) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-stack-'))
+  for (const [name, content] of Object.entries(files)) {
+    const target = join(dir, name)
+    const parent = target.slice(0, target.lastIndexOf('/'))
+    if (parent !== dir) mkdirSync(parent, { recursive: true })
+    writeFileSync(target, content)
+  }
+  return dir
+}
+const pyRoot = stackRoot({
+  'requirements.txt': 'fastapi>=0.100\npandas==2.2\npytest\n',
+  'app.py': 'print(1)\n'
+})
+const goRoot = stackRoot({
+  'go.mod': 'module example.com/app\ngo 1.22\nrequire github.com/gin-gonic/gin v1.9.0\n',
+  'main.go': 'package main\n'
+})
+const rsRoot = stackRoot({
+  'Cargo.toml': '[package]\nname = "app"\n[dependencies]\nratatui = "0.29"\n',
+  'src/main.rs': 'fn main() {}\n'
+})
+probeRoot = pyRoot
+const py = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(py.stack.includes('python-web'))
+assert.ok(py.stack.includes('data'))
+assert.ok(py.stack.includes('test'))
+assert.equal(py.recommendations[0].name, 'DSH Python Env')
+probeRoot = goRoot
+const go = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(go.stack.includes('go'))
+assert.equal(go.recommendations[0].name, 'DSH OpenCode Go')
+probeRoot = rsRoot
+const rs = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(rs.stack.includes('terminal'))
+assert.ok(rs.recommendations.slice(0, 3).some(x => ['Martty', 'DSH Bash Native'].includes(x.name)))
+assert.notEqual(rs.recommendations[0].name, py.recommendations[0].name)
+assert.notEqual(go.recommendations[0].name, py.recommendations[0].name)
+probeRoot = process.cwd()
 
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
