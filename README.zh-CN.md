@@ -31,8 +31,10 @@ dsh plugin add github:hdxz-nb/dsh-radar
 - `compact` — 用简短列表代替表格
 - `card` — 设为 `false` 则不生成 SVG 卡片
 - `includeExperimental` — 包含标记为实验性的插件
+- `explain` — 输出每条推荐的命中标签、依赖、文件信号与分数
+- `format` — `markdown`、`json` 或 `text`；`json` 返回结构化报告，含 `evidence`、`excluded` 统计、`installCommands` 与逐条匹配信号
 
-命令形式支持参数：`/radar --lang zh --compact --no-card`，也可以跟一个绝对工作区路径。
+命令形式支持参数：`/radar --lang zh --compact --no-card --explain --format json`，也可以跟一个绝对工作区路径。
 
 返回内容包括：
 
@@ -52,7 +54,7 @@ SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Down
 
 推荐来自 [`catalog.json`](catalog.json)。每条记录都经过人工整理，标注来源、分类、技术栈、风险级别和安装命令。
 
-- 来源分为“GitHub API 已核验”和“dsh.so 收录”，后者评分更低；
+- 来源分为“GitHub API 已核验”和“dsh.so 收录”，已核验条目带 `verifiedAt`（最近一次 API 核验日期），后者评分更低；可运行 `node scripts/verify-catalog.mjs --online` 检查 stars 偏差、仓库归档与时效；
 - 已安装的插件会自动跳过；
 - 目录不含需要读取密钥却没有明确用途的插件；
 - 评分是确定性的，不调用模型，也不依赖外部市场接口。

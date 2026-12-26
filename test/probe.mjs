@@ -174,6 +174,47 @@ assert.notEqual(rs.recommendations[0].name, py.recommendations[0].name)
 assert.notEqual(go.recommendations[0].name, py.recommendations[0].name)
 probeRoot = process.cwd()
 
+// explainability: tag evidence, match signals, verifiedAt, filter summary
+probeRoot = pyRoot
+const explained = await tool.execute({ limit: 5, language: 'zh', explain: true, card: false }, { agent, signal })
+assert.match(explained.markdown, /匹配信号/)
+assert.match(explained.markdown, /核验于 2026-12-26/)
+assert.match(explained.markdown, /筛选明细/)
+assert.ok(explained.evidence.python.some(x => x.includes('requirements.txt')))
+assert.equal(explained.recommendations[0].name, 'DSH Python Env')
+assert.ok(explained.recommendations[0].matchedTags.includes('python'))
+assert.ok(explained.recommendations[0].matchedDeps.includes('fastapi'))
+assert.ok(explained.recommendations[0].signals.includes('file:requirements.txt'))
+assert.ok(explained.recommendations[0].verifiedAt)
+assert.ok(explained.excluded.installed.length > 0)
+assert.ok(explained.installCommands.length === 5)
+
+// structured JSON output via tool and command
+const asJson = await tool.execute({ limit: 2, explain: true, format: 'json', card: false }, { agent, signal })
+assert.equal(asJson.format, 'json')
+const parsed = JSON.parse(asJson.json)
+assert.deepEqual(parsed.stack, asJson.stack)
+assert.equal(parsed.recommendations.length, 2)
+assert.ok(parsed.evidence.python)
+assert.equal(parsed.installCommands.length, 2)
+const cmdJson = command.handler({ agent, rawInput: '--limit 2 --format json --no-card', attachments: [], signal })
+assert.equal(cmdJson.kind, 'success')
+assert.equal(JSON.parse(cmdJson.text).recommendations.length, 2)
+const cmdExplain = command.handler({ agent, rawInput: '--lang zh --explain --no-card', attachments: [], signal })
+assert.equal(cmdExplain.kind, 'success')
+assert.match(cmdExplain.text, /匹配信号/)
+const repoDir2 = new URL('../', import.meta.url).pathname
+const pathText = command.handler({ agent, rawInput: repoDir2 + ' --format text --no-card', attachments: [], signal })
+assert.equal(pathText.kind, 'success')
+assert.match(pathText.text, /^Stack:/)
+
+// SVG background scales with card height
+const svgRectHeight = Number(/<rect width="640" height="(\d+)"/.exec(svg)[1])
+assert.equal(svgRectHeight, height)
+
+// catalog freshness metadata
+assert.ok(catalog.filter(x => x.verified).every(x => /^\d{4}-\d{2}-\d{2}$/.test(x.verifiedAt)))
+
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)
 console.log('probe ok: all checks passed')

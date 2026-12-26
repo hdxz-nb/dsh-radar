@@ -5,6 +5,11 @@
   "type": "module",
   "main": "index.js",
   "license": "MIT",
+  "scripts": {
+    "test": "node test/probe.mjs",
+    "verify:catalog": "node scripts/verify-catalog.mjs",
+    "package": "bash scripts/package.sh"
+  },
   "engines": {
     "dsh": "^0.3.0-rc.3",
     "node": ">=22"

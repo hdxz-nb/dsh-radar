@@ -33,8 +33,10 @@ Or let the agent call `radar_recommend`. Available options:
 - `compact` — short list instead of a table
 - `card` — set to `false` to skip writing the SVG card
 - `includeExperimental` — include plugins marked experimental
+- `explain` — include matched tags, dependencies, file signals and score for each pick
+- `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `evidence`, `excluded` counts, `installCommands` and per-plugin match signals
 
-The command form accepts flags: `/radar --lang en --compact --no-card`, or an absolute workspace path.
+The command form accepts flags: `/radar --lang en --compact --no-card --explain --format json`, or an absolute workspace path.
 
 Both paths return markdown and plain text. When cards are enabled they are written to:
 
@@ -53,7 +55,7 @@ The SVG card includes a `<title>` and `<desc>` for screen readers. If the Downlo
 ## Catalog policy
 
 - Every entry in [`catalog.json`](catalog.json) is hand-curated with a source URL, a category, stack tags, and a risk note.
-- The `source` field says whether a repo was verified through the GitHub API or merely listed on dsh.so. Listed-but-unverified entries get a lower score.
+- The `source` field says whether a repo was verified through the GitHub API or merely listed on dsh.so. Verified entries carry `verifiedAt` (last API check date); listed-but-unverified entries get a lower score. Run `node scripts/verify-catalog.mjs --online` to audit stars, archived repos and freshness.
 - Already installed plugins are de-duplicated by reading the profile patch locally.
 - No network calls, no telemetry, no credential access, no automatic installation. Review a plugin's source before installing it.
 

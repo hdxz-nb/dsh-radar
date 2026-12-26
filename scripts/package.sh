@@ -8,7 +8,7 @@ if [ -n "${DSH_NODE_EXECUTABLE:-}" ]; then export ELECTRON_RUN_AS_NODE=1; fi
 artifact="dsh-radar-$("$NODE" -p "require('./package.json').version").tgz"
 rm -f "$artifact"
 tar --exclude='.git' --exclude='node_modules' --exclude='*.tgz' \
-  --exclude='test' --exclude='scripts' --exclude='launch' \
+  --exclude='test' --exclude='scripts/package.sh' --exclude='launch' \
   -czf "$artifact" package.json index.js catalog.json cordis.patch.yml \
-  locale icon.svg docs README.md README.zh-CN.md LICENSE
+  locale icon.svg docs scripts/verify-catalog.mjs README.md README.zh-CN.md LICENSE CONTRIBUTING.md
 echo "$artifact"
