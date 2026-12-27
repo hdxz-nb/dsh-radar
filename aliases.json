@@ -1,0 +1,185 @@
+{
+  "前端": [
+    "frontend",
+    "react",
+    "vue",
+    "typescript"
+  ],
+  "网页": [
+    "frontend",
+    "browser"
+  ],
+  "界面": [
+    "frontend"
+  ],
+  "ui": [
+    "frontend"
+  ],
+  "数据库": [
+    "database",
+    "data"
+  ],
+  "数据": [
+    "data",
+    "database"
+  ],
+  "sql": [
+    "database",
+    "data"
+  ],
+  "存储": [
+    "database",
+    "data"
+  ],
+  "浏览器": [
+    "browser"
+  ],
+  "容器": [
+    "docker",
+    "kubernetes"
+  ],
+  "docker": [
+    "docker",
+    "devops"
+  ],
+  "k8s": [
+    "kubernetes"
+  ],
+  "kubernetes": [
+    "kubernetes",
+    "devops"
+  ],
+  "编排": [
+    "kubernetes",
+    "docker"
+  ],
+  "运维": [
+    "devops",
+    "docker",
+    "kubernetes"
+  ],
+  "监控": [
+    "devops",
+    "data"
+  ],
+  "日志": [
+    "devops",
+    "data"
+  ],
+  "测试": [
+    "test"
+  ],
+  "安全": [
+    "security"
+  ],
+  "漏洞": [
+    "security"
+  ],
+  "审计": [
+    "security"
+  ],
+  "终端": [
+    "terminal"
+  ],
+  "命令行": [
+    "terminal"
+  ],
+  "shell": [
+    "terminal"
+  ],
+  "文档": [
+    "docs"
+  ],
+  "智能体": [
+    "agent"
+  ],
+  "人工智能": [
+    "agent",
+    "data"
+  ],
+  "ai": [
+    "agent",
+    "data"
+  ],
+  "windows": [
+    "windows",
+    "desktop"
+  ],
+  "桌面": [
+    "desktop",
+    "windows"
+  ],
+  "窗口": [
+    "windows",
+    "desktop"
+  ],
+  "git": [
+    "git"
+  ],
+  "版本控制": [
+    "git"
+  ],
+  "python": [
+    "python"
+  ],
+  "py": [
+    "python"
+  ],
+  "node": [
+    "node",
+    "typescript",
+    "frontend"
+  ],
+  "nodejs": [
+    "node",
+    "typescript"
+  ],
+  "javascript": [
+    "node",
+    "frontend",
+    "typescript"
+  ],
+  "js": [
+    "node",
+    "frontend"
+  ],
+  "typescript": [
+    "typescript",
+    "frontend",
+    "node"
+  ],
+  "ts": [
+    "typescript",
+    "frontend"
+  ],
+  "go": [
+    "go"
+  ],
+  "golang": [
+    "go"
+  ],
+  "rust": [
+    "rust"
+  ],
+  "vue": [
+    "vue",
+    "frontend"
+  ],
+  "react": [
+    "react",
+    "frontend"
+  ],
+  "性能": [
+    "devops",
+    "data"
+  ],
+  "调试": [
+    "devops",
+    "terminal"
+  ],
+  "效率": [
+    "devops",
+    "terminal",
+    "docs"
+  ]
+}

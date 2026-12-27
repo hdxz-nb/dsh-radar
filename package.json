@@ -19,12 +19,14 @@
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
+    "./aliases.json": "./aliases.json",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "client.js",
     "catalog.json",
+    "aliases.json",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",

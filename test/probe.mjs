@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, mkdtempSync, symlinkSync, writeFil
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { apply, inject } from '../index.js'
+import { apply, inject, rankPool, expandQuery } from '../index.js'
 
 // Deterministic installed-plugin fixture so tests behave identically in CI and locally
 const profileFixture = mkdtempSync(join(tmpdir(), 'dsh-radar-profile-'))
@@ -541,6 +541,46 @@ assert.ok(viaFallback.excluded.installed.includes('DSH Context'))
 if (prevHome === undefined) delete process.env[homeKey]
 else process.env[homeKey] = prevHome
 process.env.DSH_PROFILE_DIR = profileFixture
+
+// v0.6.0 #1/#2: diversity ranking, local dismissed penalty and external alias dictionary
+const syntheticPool = [
+  { id: 'a1', name: 'Alpha One', repo: 'https://github.com/alpha/one', stacks: ['all'], category: '工具', stars: 100, verified: true, install: 'dsh plugin add github:alpha/one' },
+  { id: 'a2', name: 'Alpha Two', repo: 'https://github.com/alpha/two', stacks: ['all'], category: '工具', stars: 100, verified: true, install: 'dsh plugin add github:alpha/two' },
+  { id: 'a3', name: 'Alpha Three', repo: 'https://github.com/alpha/three', stacks: ['all'], category: '工具', stars: 100, verified: true, install: 'dsh plugin add github:alpha/three' },
+  { id: 'b1', name: 'Beta One', repo: 'https://github.com/beta/one', stacks: ['all'], category: '工具', stars: 100, verified: true, install: 'dsh plugin add github:beta/one' },
+  { id: 'c1', name: 'Gamma One', repo: 'https://github.com/gamma/one', stacks: ['all'], category: '效率', stars: 100, verified: true, install: 'dsh plugin add github:gamma/one' }
+]
+const diverse = rankPool(syntheticPool, ['general'], [], {}, {}, new Set(), {})
+assert.equal(diverse[0].item.id, 'a1')
+assert.equal(diverse[1].item.id, 'c1')
+assert.equal(diverse.find(e => e.item.id === 'a1').breakdown.diversityPenalty, 0)
+assert.ok(diverse.find(e => e.item.id === 'a2').breakdown.diversityPenalty >= 6)
+assert.ok(diverse.find(e => e.item.id === 'a3').breakdown.diversityPenalty > diverse.find(e => e.item.id === 'a2').breakdown.diversityPenalty)
+
+const dismissedRanked = rankPool(syntheticPool, ['general'], [], {}, {}, new Set(), { dismissed: ['a1', 'a2'] })
+assert.equal(dismissedRanked.find(e => e.item.id === 'a1').breakdown.dismissedPenalty, 12)
+assert.equal(dismissedRanked[0].item.id, 'c1')
+
+const baseFive = await tool.execute({ limit: 5, card: false }, { agent, signal })
+const topId = baseFive.recommendations[0].id
+const downweighted = await tool.execute({ limit: 5, card: false, dismissed: [topId] }, { agent, signal })
+assert.equal(downweighted.recommendations.length, 5)
+assert.equal(typeof downweighted.recommendations[0].scoreBreakdown.dismissedPenalty, 'number')
+assert.equal(typeof downweighted.recommendations[0].scoreBreakdown.diversityPenalty, 'number')
+const dismissedRoute = await registeredRoute.fetch(new Request('http://localhost/api/dsh-radar/report', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ sessionId: 'live-session', options: { limit: 3, card: false, dismissed: [topId] } })
+}))
+assert.equal(dismissedRoute.status, 200)
+assert.equal((await dismissedRoute.json()).ok, true)
+const dismissedCmd = command.handler({ agent, rawInput: '--dismissed ' + topId + ' --no-card --limit 3', attachments: [], signal })
+assert.equal(dismissedCmd.kind, 'success')
+
+const aliasDict = JSON.parse(readFileSync(new URL('../aliases.json', import.meta.url), 'utf8'))
+assert.ok(Array.isArray(aliasDict['前端']) && aliasDict['前端'].includes('frontend'))
+assert.ok(expandQuery('前端').flat().includes('frontend'))
+assert.match(clientSrc, /dsh-radar:feedback:v1/)
 
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)

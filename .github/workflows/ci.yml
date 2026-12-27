@@ -7,9 +7,10 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
@@ -25,4 +26,5 @@ jobs:
       - name: Build tarball
         run: npm run package
       - name: Verify tarball contents
-        run: tar -tzf dsh-radar-*.tgz | grep -E '(^index\.js$|^client\.js$|^catalog\.json$|^scripts/verify-catalog\.mjs$)'
+        shell: bash
+        run: node -e "const{execFileSync}=require('node:child_process');const fs=require('node:fs');const f=fs.readdirSync('.').find(n=>/^dsh-radar-.*\.tgz$/.test(n));if(!f)throw new Error('tarball not found');const list=execFileSync('tar',['-tzf',f],{encoding:'utf8'});for(const p of ['index.js','client.js','catalog.json','scripts/verify-catalog.mjs']) if(!list.includes(p)) throw new Error('missing '+p);"

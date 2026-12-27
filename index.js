@@ -6,6 +6,12 @@ const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
 const VERSION = '0.5.0'
 const REPORT_ROUTE = '/api/dsh-radar/report'
 const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))
+function loadAliases() {
+  try {
+    const value = JSON.parse(readFileSync(new URL('./aliases.json', import.meta.url), 'utf8'))
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  } catch { return {} }
+}
 const KNOWN_TAGS = new Set(CATALOG.flatMap(item => item.stacks || []).filter(tag => tag !== 'all'))
 const DEFAULT_LIMIT = 5
 const MAX_LIMIT = 10
@@ -598,7 +604,7 @@ function isInstalledItem(item, installed) {
   return installed.has(normalizeInstalled(item.id)) || installed.has(normalizeInstalled(repoName)) || installed.has(normalizeInstalled(item.name))
 }
 
-function score(item, tags, installed, deps, evidence, strengths, includeInstalled) {
+export function score(item, tags, installed, deps, evidence, strengths, includeInstalled, dismissed) {
   const specificTags = (item.stacks || []).filter(tag => tag !== 'all')
   const matchedTags = specificTags.filter(tag => tags.includes(tag))
   const matchedDeps = (deps || []).filter(dep =>
@@ -621,7 +627,8 @@ function score(item, tags, installed, deps, evidence, strengths, includeInstalle
   const riskPenalty = item.risk === 'unknown' ? 2 : 0
   const isInstalled = isInstalledItem(item, installed)
   const installedPenalty = isInstalled && !includeInstalled ? 100 : 0
-  const value = base + evidenceBonus + popularity + verifiedBonus - riskPenalty - installedPenalty
+  const dismissedPenalty = dismissed && dismissed.has(normalizeInstalled(item.id)) ? 12 : 0
+  const value = base + evidenceBonus + popularity + verifiedBonus - riskPenalty - installedPenalty - dismissedPenalty
   return {
     tier: strongTags.length > 0 ? 1 : 0,
     value,
@@ -636,7 +643,8 @@ function score(item, tags, installed, deps, evidence, strengths, includeInstalle
       popularity: Number(popularity.toFixed(2)),
       verifiedBonus,
       riskPenalty,
-      installedPenalty
+      installedPenalty,
+      dismissedPenalty
     }
   }
 }
@@ -660,14 +668,16 @@ const SEARCH_ALIASES = {
   '性能': ['devops', 'data'], '调试': ['devops', 'terminal'], '效率': ['devops', 'terminal', 'docs']
 }
 
+const QUERY_ALIASES = { ...SEARCH_ALIASES, ...loadAliases() }
+
 function hasDirectNameHit(token) {
   return CATALOG.some(item => String(item.name || '').toLowerCase().includes(token) || String(item.id || '').toLowerCase().includes(token))
 }
 
-function expandQuery(query) {
+export function expandQuery(query) {
   return String(query || '').toLowerCase().split(/\s+/).map(token => token.trim()).filter(Boolean).map(token => {
     const terms = new Set([token])
-    if (!hasDirectNameHit(token)) for (const alias of SEARCH_ALIASES[token] || []) terms.add(alias)
+    if (!hasDirectNameHit(token)) for (const alias of QUERY_ALIASES[token] || []) terms.add(alias)
     return [...terms]
   })
 }
@@ -753,13 +763,40 @@ function findNestedProject(root) {
 
 const GENERIC_META_CATEGORIES = new Set(['清单', '桌面', '市场', '发现', '预设', 'List', 'Desktop', 'Market', 'Discovery', 'Preset'])
 
-function rankPool(pool, tags, deps, evidence, strengths, installed, opts) {
-  return pool
-    .map(item => ({ item, ...score(item, tags, installed, deps, evidence, strengths, opts.includeInstalled) }))
-    .sort((a, b) => b.tier - a.tier || b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0) || a.item.id.localeCompare(b.item.id))
+function repoOwner(item) {
+  const match = /^https?:\/\/[^/]+\/([^/]+)\//i.exec(String(item.repo || ''))
+  return match ? match[1].toLowerCase() : ''
 }
 
-function pickFromRanked(ranked, count, opts) {
+function normalizeDismissed(input) {
+  if (!Array.isArray(input)) return new Set()
+  return new Set(input.slice(0, 200).filter(value => typeof value === 'string').map(normalizeInstalled))
+}
+
+export function rankPool(pool, tags, deps, evidence, strengths, installed, opts) {
+  const dismissed = normalizeDismissed(opts && opts.dismissed)
+  const options = opts || {}
+  const ranked = pool
+    .map(item => ({ item, ...score(item, tags, installed, deps, evidence, strengths, options.includeInstalled, dismissed) }))
+    .sort((a, b) => b.tier - a.tier || (b.value + b.breakdown.dismissedPenalty) - (a.value + a.breakdown.dismissedPenalty) || (b.item.stars || 0) - (a.item.stars || 0) || a.item.id.localeCompare(b.item.id))
+  const usedCategories = new Map()
+  const usedOwners = new Map()
+  for (const entry of ranked) {
+    const category = String(entry.item.category || '').toLowerCase()
+    const owner = repoOwner(entry.item)
+    const sameCategory = category ? (usedCategories.get(category) || 0) : 0
+    const sameOwner = owner ? (usedOwners.get(owner) || 0) : 0
+    const diversityPenalty = Math.min(10, sameCategory + sameOwner * 6)
+    entry.value -= diversityPenalty
+    entry.breakdown.diversityPenalty = diversityPenalty
+    entry.diversity = { sameCategory, sameOwner }
+    if (category) usedCategories.set(category, sameCategory + 1)
+    if (owner) usedOwners.set(owner, sameOwner + 1)
+  }
+  return ranked.sort((a, b) => b.tier - a.tier || b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0) || a.item.id.localeCompare(b.item.id))
+}
+
+export function pickFromRanked(ranked, count, opts) {
   const cap = count >= 4 ? 2 : 1
   const picked = []
   const used = new Map()
@@ -1261,7 +1298,7 @@ export function apply(ctx) {
     const offCommand = ctx.commands.register({
       name: 'radar',
       description: '按项目技术栈推荐 DSH 插件并生成分享卡片。',
-      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--search 关键词；--card-path 路径；--compact；--no-card；--experimental；--unverified；--include-installed；--explain；--format json|markdown|text|ui（默认 text；ui 为单行 JSON 供可视化界面使用）' },
+      input: { hint: '可选：工作区路径；--limit 1-10；--lang zh|en；--search 关键词；--dismissed id1,id2；--card-path 路径；--compact；--no-card；--experimental；--unverified；--include-installed；--explain；--format json|markdown|text|ui（默认 text；ui 为单行 JSON 供可视化界面使用）' },
       handler(invocation) {
         try {
           const raw = String(invocation.rawInput || '')
@@ -1274,11 +1311,14 @@ export function apply(ctx) {
           if (searchMatch) opts.search = searchMatch[2].trim()
           const cardPathMatch = /--card-path\s+(['"]?)(.+?)\1(?=\s+--|\s*$)/i.exec(raw)
           if (cardPathMatch) opts.cardPath = cardPathMatch[2].trim()
+          const dismissedMatch = /--dismissed\s+([^\s]+)/i.exec(raw)
+          if (dismissedMatch) opts.dismissed = dismissedMatch[1].split(',').filter(Boolean)
           const path = raw
             .replace(/--limit\s+\d+/gi, '')
             .replace(/--format\s+\S+/gi, '')
             .replace(/--search\s+(['"]?)(.+?)\1(?=\s+--|\s*$)/gi, '')
             .replace(/--card-path\s+(['"]?)(.+?)\1(?=\s+--|\s*$)/gi, '')
+            .replace(/--dismissed\s+\S+/gi, '')
             .replace(/--include-installed/gi, '')
             .replace(/--\S+/g, '').trim()
           if (/--lang\s+en/i.test(raw)) opts.language = 'en'
@@ -1316,7 +1356,8 @@ export function apply(ctx) {
           card: { type: 'boolean', description: 'Write an SVG share card. Defaults to true.' },
           explain: { type: 'boolean', description: 'Include matched tags, dependencies, file signals and score for each recommendation. Defaults to false.' },
           format: { type: 'string', enum: ['markdown', 'json', 'text'], description: 'Rendered output format. Defaults to markdown. json includes evidence, excluded counts and installCommands.' },
-          search: { type: 'string', description: 'Filter plugins by keyword, Chinese/English stack alias (e.g. 前端, 数据库, 容器, docker) or fuzzy name match.' }
+          search: { type: 'string', description: 'Filter plugins by keyword, Chinese/English stack alias (e.g. 前端, 数据库, 容器, docker) or fuzzy name match.' },
+          dismissed: { type: 'array', items: { type: 'string' }, description: 'Plugin ids marked not interested locally; downweighted in ranking. Defaults to empty.' }
         },
         additionalProperties: false
       },
@@ -1393,9 +1434,11 @@ export function apply(ctx) {
                       popularity: { type: 'number' },
                       verifiedBonus: { type: 'number' },
                       riskPenalty: { type: 'number' },
-                      installedPenalty: { type: 'number' }
+                      installedPenalty: { type: 'number' },
+                      dismissedPenalty: { type: 'number' },
+                      diversityPenalty: { type: 'number' }
                     },
-                    required: ['base', 'evidenceBonus', 'popularity', 'verifiedBonus', 'riskPenalty', 'installedPenalty'],
+                    required: ['base', 'evidenceBonus', 'popularity', 'verifiedBonus', 'riskPenalty', 'installedPenalty', 'dismissedPenalty', 'diversityPenalty'],
                     additionalProperties: false
                   },
                   tier: { type: 'number' }
@@ -1423,7 +1466,8 @@ export function apply(ctx) {
           card: args.card !== false,
           explain: Boolean(args.explain),
           format: args.format || 'markdown',
-          search: args.search || ''
+          search: args.search || '',
+          dismissed: Array.isArray(args.dismissed) ? args.dismissed : []
         })
       }
     })
@@ -1453,6 +1497,7 @@ export function apply(ctx) {
               includeUnverified: Boolean(options.includeUnverified),
               includeInstalled: Boolean(options.includeInstalled),
               compact: Boolean(options.compact),
+              dismissed: options.dismissed,
               card: wantsCard ? false : options.card !== false,
               cardPath: options.cardPath,
               format: 'json'

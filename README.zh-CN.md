@@ -24,7 +24,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 
 ### 可视化面板（v0.5.0）
 
-输入框下方的扩展坞里会出现 **插件雷达 / Plugin Radar** 按钮。点开即可扫描当前会话的工作区，并以卡片形式查看每条推荐：理由、核验/风险/stars 标签、命中信号、安装命令一键复制、可展开的评分明细与核验日期；搜索支持中文别名（前端/数据库/容器等）、名称模糊匹配、280ms 防抖与 `/` 快捷键；底部可一键下载 SVG 卡片或复制全部安装命令；面板底部另有可折叠的「相关项目」区块，展示非插件条目（桌面客户端、awesome 清单）且只给纯文本提示，不提供安装命令复制。面板通过 Host 精确路由 `/api/dsh-radar/report` 与扫描引擎通信，复用同一套评分逻辑，但不会向聊天写入命令记录或 JSON，也不会自动安装任何插件；在 monorepo 中按可折叠的成员项目分组展示推荐。
+输入框下方的扩展坞里会出现 **插件雷达 / Plugin Radar** 按钮。点开即可扫描当前会话的工作区，并以卡片形式查看每条推荐：理由、核验/风险/stars 标签、命中信号、安装命令一键复制、可展开的评分明细与核验日期；搜索支持中文别名（前端/数据库/容器等）、名称模糊匹配、280ms 防抖与 `/` 快捷键；底部可一键下载 SVG 卡片或复制全部安装命令；对某条推荐点「不感兴趣」会在后续扫描中降低该插件的权重，反馈只保存在浏览器 localStorage 中，仅影响本机。面板底部另有可折叠的「相关项目」区块，展示非插件条目（桌面客户端、awesome 清单）且只给纯文本提示，不提供安装命令复制。面板通过 Host 精确路由 `/api/dsh-radar/report` 与扫描引擎通信，复用同一套评分逻辑，但不会向聊天写入命令记录或 JSON，也不会自动安装任何插件；在 monorepo 中按可折叠的成员项目分组展示推荐。
 
 ### 命令与工具
 
@@ -39,7 +39,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 - `includeExperimental` — 包含标记为实验性的插件
 - `includeUnverified` — 包含未核验或风险未知的插件
 - `includeInstalled` — 包含当前 profile 中已安装的插件
-- `search` — 按名称、仓库、理由、标签、中英文别名（如 前端、数据库、容器）或模糊名称过滤目录后再排序
+- `search` — 按名称、仓库、理由、标签、中英文别名（如 前端、数据库、容器）或模糊名称过滤目录后再排序；中文别名词典位于 `aliases.json`，代码内保留兜底词典
 - `cardPath` — 自定义 SVG 卡片输出路径（自动创建父目录）
 - `explain` — 输出每条推荐的命中标签、依赖、文件信号与评分拆解
 - `format` — `markdown`、`json` 或 `text`；`json` 返回结构化报告，含 `version`、`query`、`stack`、`scanRoot`、`projectDir`、`evidence`、`excluded` 统计、`groups`（monorepo 成员分组）、`resources`（非插件相关项目）、`installCommands`、`cardPath` 与逐条 `scoreBreakdown`
@@ -58,7 +58,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 
 依赖从 `package.json`（含 monorepo 的 `apps/*` 与 `packages/*`）、`requirements.txt` / `pyproject.toml`（PEP 621 与 Poetry）/ `Pipfile` / `setup.py`、`go.mod` 和 `Cargo.toml`（含 `[dependencies.<name>]` 表）逐文件独立提取真实依赖名，映射为 20+ 个细粒度技术栈标签，如 `react`、`docker`、`kubernetes`、`database`、`docs`、`test`、`browser`、`security`、`terminal`；最多展示 12 个识别到的依赖名，方便核对雷达到底读了什么；同时识别锁文件、`tsconfig.json`、Python / Go / Rust / Java 项目文件、Docker / Kubernetes / SQL / MkDocs 配置、`.git`、`tests` 与 `docs` 目录，以及 `AGENTS.md`、`CLAUDE.md`、`README.md` 的开头部分。
 
-如果工作区根目录没有项目信号，雷达会按清单权重向下搜索至多两层子目录中的项目清单，并在结果里标明 `项目目录`。识别到 monorepo（pnpm/npm workspaces 或 Lerna/Nx/Turbo/Rush）时，读取各成员的依赖并按成员项目分组推荐，命令与面板都会显示 `项目: <成员目录>` 分组标题。每个信号按强度加权（`dep` 3、`file`/`dir` 2、`ext`/`os` 1、`doc` 0.5），只有强信号（依赖、文件、目录或后缀）才能让插件进入 tier 1，因此 README 里随口提到某个框架不会劫持排名。最终排序综合标签匹配度、证据强度、stars、核验状态与风险，并限制每个分类最多 2 条，避免单一分类霸榜；符号链接文件不会被读取。所有读取都有字节上限，且只发生在本地。
+如果工作区根目录没有项目信号，雷达会按清单权重向下搜索至多两层子目录中的项目清单，并在结果里标明 `项目目录`。识别到 monorepo（pnpm/npm workspaces 或 Lerna/Nx/Turbo/Rush）时，读取各成员的依赖并按成员项目分组推荐，命令与面板都会显示 `项目: <成员目录>` 分组标题。每个信号按强度加权（`dep` 3、`file`/`dir` 2、`ext`/`os` 1、`doc` 0.5），只有强信号（依赖、文件、目录或后缀）才能让插件进入 tier 1，因此 README 里随口提到某个框架不会劫持排名。最终排序综合标签匹配度、证据强度、stars、核验状态与风险，并限制每个分类最多 2 条，避免单一分类霸榜；同类别或同仓库 owner 的条目会被降权，以保证推荐多样性；符号链接文件不会被读取。所有读取都有字节上限，且只发生在本地。
 
 SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Downloads 目录不可写，工具会返回推荐结果而不生成卡片，不会整体失败。
 
@@ -70,7 +70,7 @@ SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Down
 - 已安装的插件默认自动跳过，可用 `includeInstalled` 显式包含；检测会跟随当前活动 profile（`DSH_PROFILE_DIR` 或 `~/.dsh/active-profile.json` / `profile.json`，兜底扫描 `~/.dsh/profiles/*`），解析符号链接与 Windows junction，并读取 `cordis.patch.yml`、`*.cordis.patch.json`、`package.json` 的 dependencies / `dsh.profile.bundles` 以及 `node_modules`（含作用域包）；
 - 目录不含需要读取密钥却没有明确用途的插件；
 - 评分是确定性的，不调用模型，也不依赖外部市场接口；
-- CI 在每次推送时检查语法、回归测试与目录完整性，并每周用 GitHub API 复核 stars、归档状态与 `verifiedAt` 时效（支持 `--format json` 与 `--update`）。
+- CI 在每次推送时于 Linux 与 Windows（Node 22 / 24）检查语法、回归测试与目录完整性，并每周用 GitHub API 复核 stars、归档状态与 `verifiedAt` 时效（支持 `--format json` 与 `--update`）。
 
 ## 贡献插件
 
