@@ -13,20 +13,43 @@ const jsonOutput = args.includes('--format') && args[args.indexOf('--format') + 
 const ageIndex = args.indexOf('--max-age-days')
 const maxAgeDays = ageIndex >= 0 ? Number(args[ageIndex + 1]) : 180
 
-const catalog = JSON.parse(readFileSync(path, 'utf8'))
+const rawText = readFileSync(path, 'utf8')
+const catalog = JSON.parse(rawText)
 const errors = []
 const warnings = []
-const required = ['id', 'name', 'repo', 'stacks', 'category', 'why', 'whyEn', 'source', 'sourceEn', 'stars', 'install', 'risk', 'verified']
+const required = ['id', 'kind', 'name', 'repo', 'stacks', 'category', 'why', 'whyEn', 'source', 'sourceEn', 'stars', 'install', 'risk', 'verified']
+const kinds = new Set(['plugin', 'app', 'list'])
+const pluginPrefixes = ['dsh plugin add ', '在 DSH 插件面板搜索 ']
+const githubRepoPattern = /^https:\/\/github\.com\/[^/]+\/[^/]+\/?$/
 const risks = new Set(['low', 'unknown', 'experimental'])
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
 const ids = new Set()
 const repos = new Set()
 const today = new Date().toISOString().slice(0, 10)
 
+for (const [lineNo, line] of rawText.split(/\r?\n/).entries()) {
+  const trimmed = line.trim().replace(/,$/, '')
+  if (!trimmed.startsWith('{')) continue
+  const seen = new Set()
+  for (const match of trimmed.matchAll(/(?:^|[{,]\s*)"([^"]+)"\s*:/g)) {
+    if (seen.has(match[1])) errors.push(`line ${lineNo + 1}: duplicate key ${match[1]}`)
+    seen.add(match[1])
+  }
+}
+
 for (const [index, item] of catalog.entries()) {
   const tag = `#${index + 1} ${item.id || item.name || 'unknown'}`
   for (const key of required) {
     if (item[key] === undefined || item[key] === null || item[key] === '') errors.push(`${tag}: missing ${key}`)
+  }
+  if (item.kind !== undefined && item.kind !== null && item.kind !== '' && !kinds.has(item.kind)) errors.push(`${tag}: invalid kind ${item.kind}`)
+  const install = String(item.install || '')
+  const isPluginInstall = pluginPrefixes.some(prefix => install.startsWith(prefix))
+  const containsPluginCommand = text => pluginPrefixes.some(prefix => String(text || '').includes(prefix))
+  if (item.kind === 'plugin' && !isPluginInstall) errors.push(`${tag}: plugin install must start with ${pluginPrefixes.map(prefix => JSON.stringify(prefix)).join(' or ')}`)
+  if (item.kind && item.kind !== 'plugin') {
+    if (containsPluginCommand(install)) errors.push(`${tag}: ${item.kind} install must not contain a plugin install command`)
+    if (containsPluginCommand(item.installEn)) errors.push(`${tag}: ${item.kind} installEn must not contain a plugin install command`)
   }
   if (!Array.isArray(item.stacks) || !item.stacks.length || item.stacks.some(s => typeof s !== 'string' || !s.trim())) errors.push(`${tag}: stacks must be a non-empty string array`)
   if (!risks.has(item.risk)) errors.push(`${tag}: invalid risk ${item.risk}`)
@@ -51,10 +74,12 @@ for (const [index, item] of catalog.entries()) {
   if (String(item.why || '').length > 120) warnings.push(`${tag}: why is longer than 120 characters`)
 }
 
+let onlineStats = null
 if (online) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'dsh-radar-catalog-verifier' }
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
-  const githubRepos = catalog.filter(item => /^https:\/\/github\.com\/[^/]+\/[^/]+\/?$/.test(item.repo))
+  const rawHeaders = { 'User-Agent': 'dsh-radar-catalog-verifier' }
+  const githubRepos = catalog.filter(item => githubRepoPattern.test(item.repo))
   let checked = 0
   for (const item of githubRepos) {
     const slug = item.repo.replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '')
@@ -87,6 +112,42 @@ if (online) {
     }
   }
   if (!jsonOutput) console.log(`Online check: ${checked}/${githubRepos.length} GitHub repos queried`)
+
+  const manifestRepos = catalog.filter(item => item.kind === 'plugin' && githubRepoPattern.test(item.repo))
+  const panelRepos = catalog.filter(item => item.kind === 'plugin' && !githubRepoPattern.test(item.repo))
+  let manifestFound = 0
+  let manifestMissing = 0
+  for (const item of manifestRepos) {
+    const slug = item.repo.replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '')
+    try {
+      const patchResponse = await fetch(`https://raw.githubusercontent.com/${slug}/HEAD/cordis.patch.yml`, { headers: rawHeaders })
+      let found = patchResponse.status === 200
+      if (!found) {
+        const pkgResponse = await fetch(`https://raw.githubusercontent.com/${slug}/HEAD/package.json`, { headers: rawHeaders })
+        if (pkgResponse.status === 200) {
+          const pkg = await pkgResponse.json()
+          found = Boolean(pkg && pkg.dsh && ((pkg.dsh.bundle && pkg.dsh.bundle.patch) || pkg.dsh.client))
+        }
+      }
+      if (found) manifestFound++
+      else {
+        manifestMissing++
+        warnings.push(`${item.id}: no DSH bundle manifest found (cordis.patch.yml or package.json dsh.bundle.patch/dsh.client): ${slug}`)
+      }
+    } catch (error) {
+      warnings.push(`${item.id}: DSH bundle manifest probe error ${error.message}`)
+    }
+  }
+  onlineStats = {
+    repoExists: checked,
+    githubRepos: githubRepos.length,
+    dshBundleManifestFound: manifestFound,
+    githubPluginRepos: manifestRepos.length,
+    panelEntriesSkipped: panelRepos.length,
+  }
+  if (!jsonOutput) {
+    console.log(`Online check: ${checked} repo exists, ${manifestFound} DSH bundle manifest found (${manifestMissing} of ${manifestRepos.length} GitHub plugins without a manifest; ${panelRepos.length} dsh.so panel entries skipped)`)
+  }
 }
 
 if (update) {
@@ -102,7 +163,7 @@ if (update) {
 
 const summary = `Catalog: ${catalog.length} entries, ${catalog.filter(x => x.verified).length} verified, ${errors.length} errors, ${warnings.length} warnings`
 if (jsonOutput) {
-  console.log(JSON.stringify({ total: catalog.length, verified: catalog.filter(x => x.verified).length, errors, warnings }, null, 2))
+  console.log(JSON.stringify({ total: catalog.length, verified: catalog.filter(x => x.verified).length, errors, warnings, ...(onlineStats ? { online: onlineStats } : {}) }, null, 2))
 } else {
   console.log(summary)
   for (const warning of warnings) console.log('WARN ' + warning)

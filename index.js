@@ -1,6 +1,6 @@
-import { lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 const REPO_URL = 'https://github.com/hdxz-nb/dsh-radar'
 const VERSION = '0.5.0'
@@ -26,6 +26,17 @@ function safeText(path, maxBytes) {
   try {
     const info = lstatSync(path)
     if (!info.isFile() || info.size > (maxBytes || 200000)) return ''
+    return readFileSync(path, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+function safeProfileText(path, maxBytes) {
+  try {
+    const info = lstatSync(path)
+    const file = info.isSymbolicLink() ? statSync(path) : info
+    if (!file.isFile() || file.size > (maxBytes || 200000)) return ''
     return readFileSync(path, 'utf8')
   } catch {
     return ''
@@ -331,7 +342,7 @@ function tagStrength(tag, evidence) {
 }
 
 function strongStrength(tag, evidence) {
-  return (evidence[tag] || []).reduce((sum, signal) => sum + (signal.startsWith('doc:') ? 0 : signalWeight(signal)), 0)
+  return (evidence[tag] || []).reduce((sum, signal) => sum + (signal.startsWith('doc:') || signal.startsWith('os:') ? 0 : signalWeight(signal)), 0)
 }
 
 function detectStack(root, depList) {
@@ -388,8 +399,6 @@ function detectStack(root, depList) {
   if (has('claude.md')) add('agent', fileSignal('CLAUDE.md'))
   if (has('bin')) add('terminal', 'dir:bin')
   if (has('.git') || has('.gitignore') || has('.gitmodules')) add('git', 'file:git')
-  if (platform() === 'win32') add('windows', 'os:win32')
-
   const extensions = collectExtensions(root, MAX_DEPTH)
   const count = (...keys) => keys.reduce((sum, key) => sum + (extensions[key] || 0), 0)
   if (count('tsx', 'jsx', 'vue', 'svelte', 'html') > 0) add('frontend', 'ext:ui')
@@ -419,6 +428,7 @@ function detectStack(root, depList) {
   for (const dep of deps) {
     for (const tag of DEPENDENCY_TAGS[dep] || []) add(tag, 'dep:' + dep)
   }
+  if (platform() === 'win32' && tags.length) add('windows', 'os:win32')
   const strengths = {}
   for (const tag of tags) strengths[tag] = tagStrength(tag, evidence)
   if (!tags.length) {
@@ -435,22 +445,151 @@ function normalizeInstalled(name) {
   return String(name || '').trim().toLowerCase().replace(/^@[^/]+\//, '')
 }
 
-function installedNames() {
-  const profileDir = process.env.DSH_PROFILE_DIR || join(homedir(), '.dsh', 'profiles', 'desktop')
-  const found = new Set()
-  const text = safeText(join(profileDir, 'cordis.patch.yml'), 1000000)
-  const matcher = /^\s*-\s+id:\s*['"]?([^\s'"#]+)['"]?\s*(?:\r?\n[ \t]*name:\s*['"]?([^'"#\r\n]+)['"]?)?/gm
+const PATCH_MATCHER = /^\s*-\s+id:\s*['"]?([^\s'"#]+)['"]?\s*(?:\r?\n[ \t]*name:\s*['"]?([^'"#\r\n]+)['"]?)?/gm
+
+function resolveProfileDir(dir) {
+  try {
+    return realpathSync(dir)
+  } catch {
+    return dir
+  }
+}
+
+function isProfileFile(path) {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+function activeProfileDirs() {
+  const home = join(homedir(), '.dsh')
+  const profilesHome = join(home, 'profiles')
+  const dirs = []
+  const add = dir => {
+    if (!dir) return
+    const resolved = resolveProfileDir(dir)
+    if (resolved && !dirs.includes(resolved)) dirs.push(resolved)
+  }
+  if (process.env.DSH_PROFILE_DIR) add(process.env.DSH_PROFILE_DIR)
+  let explicit = Boolean(process.env.DSH_PROFILE_DIR)
+  for (const marker of ['active-profile.json', 'profile.json', 'profiles/active.json']) {
+    const text = safeProfileText(join(home, marker), 20000)
+    if (!text) continue
+    try {
+      const parsed = JSON.parse(text)
+      const active = typeof parsed === 'string' ? parsed
+        : (parsed && (parsed.profile || parsed.active || parsed.activeProfile || parsed.name))
+      if (typeof active === 'string' && active && !active.includes('..')) {
+        add(isAbsolute(active) ? active : join(profilesHome, active))
+        explicit = true
+      }
+    } catch {
+      // Ignore malformed profile markers.
+    }
+  }
+  if (!explicit) {
+    add(join(profilesHome, 'desktop'))
+    try {
+      for (const entry of readdirSync(profilesHome, { withFileTypes: true })) {
+        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+        const dir = join(profilesHome, entry.name)
+        if (isProfileFile(join(dir, 'cordis.patch.yml')) || isProfileFile(join(dir, 'package.json'))) add(dir)
+      }
+    } catch {
+      // Ignore unreadable profiles directory.
+    }
+  }
+  return dirs
+}
+
+function collectPatchNames(text, found) {
+  PATCH_MATCHER.lastIndex = 0
   let match
-  while ((match = matcher.exec(text))) {
+  while ((match = PATCH_MATCHER.exec(text))) {
     if (match[1]) found.add(normalizeInstalled(match[1]))
     if (match[2]) found.add(normalizeInstalled(match[2]))
   }
+}
+
+function collectPatchJsonNames(value, found) {
+  if (Array.isArray(value)) {
+    for (const entry of value) collectPatchJsonNames(entry, found)
+    return
+  }
+  if (!value || typeof value !== 'object') return
+  if (value.id) found.add(normalizeInstalled(value.id))
+  if (value.name) found.add(normalizeInstalled(value.name))
+  for (const key of ['insert', 'entries', 'bundles', 'items']) {
+    if (value[key]) collectPatchJsonNames(value[key], found)
+  }
+}
+
+function collectNodeModuleNames(dir, found) {
+  let entries
   try {
-    const pkg = JSON.parse(safeText(join(profileDir, 'package.json'), 500000) || '{}')
-    for (const key of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) found.add(normalizeInstalled(key))
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    if (!entry.name.startsWith('@')) {
+      found.add(normalizeInstalled(entry.name))
+      continue
+    }
+    let nested
+    try {
+      nested = readdirSync(join(dir, entry.name), { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const sub of nested) {
+      if (sub.name.startsWith('.')) continue
+      found.add(normalizeInstalled(entry.name + '/' + sub.name))
+    }
+  }
+}
+
+function collectProfileNames(profileDir, found) {
+  let files = []
+  try {
+    files = readdirSync(profileDir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  collectPatchNames(safeProfileText(join(profileDir, 'cordis.patch.yml'), 1000000), found)
+  for (const entry of files) {
+    if (!entry.isFile() && !entry.isSymbolicLink()) continue
+    if (/\.cordis\.patch\.ya?ml$/i.test(entry.name) && entry.name !== 'cordis.patch.yml') {
+      collectPatchNames(safeProfileText(join(profileDir, entry.name), 1000000), found)
+    } else if (/\.cordis\.patch\.json$/i.test(entry.name)) {
+      try {
+        collectPatchJsonNames(JSON.parse(safeProfileText(join(profileDir, entry.name), 1000000) || '[]'), found)
+      } catch {
+        // Ignore malformed profile patches.
+      }
+    }
+  }
+  try {
+    const pkg = JSON.parse(safeProfileText(join(profileDir, 'package.json'), 500000) || '{}')
+    const names = [
+      ...Object.keys(pkg.dependencies || {}),
+      ...Object.keys(pkg.devDependencies || {}),
+      ...((pkg.dsh && pkg.dsh.profile && pkg.dsh.profile.bundles) || [])
+    ]
+    for (const name of names) found.add(normalizeInstalled(name))
   } catch {
     // Ignore malformed profile manifests.
   }
+  collectNodeModuleNames(join(profileDir, 'node_modules'), found)
+}
+
+function installedNames() {
+  const found = new Set()
+  for (const profileDir of activeProfileDirs()) collectProfileNames(profileDir, found)
+  collectNodeModuleNames(join(homedir(), '.dsh', 'profiles', 'node_modules'), found)
   return found
 }
 
@@ -670,7 +809,7 @@ function memberGroups(root, count, pool, installed, opts) {
     const deps = [...ownDeps, ...sharedDeps].slice(0, MAX_DEPENDENCIES)
     const detected = detectStack(dir, deps)
     return {
-      dir: dir.slice(root.length).replace(/^[\\/]+/, '') || basename(dir),
+      dir: (dir.slice(root.length).replace(/^[\\/]+/, '') || basename(dir)).replace(/\\/g, '/'),
       absoluteDir: dir,
       tags: detected.tags,
       dependencies: deps,
@@ -697,6 +836,7 @@ function memberGroups(root, count, pool, installed, opts) {
 
 function recommend(root, limit, options) {
   const opts = options || {}
+  const language = resolveLanguage(opts.language)
   let scanRoot = root
   let deps = readDependencies(scanRoot)
   let detected = detectStack(scanRoot, deps)
@@ -716,19 +856,47 @@ function recommend(root, limit, options) {
   const evidence = detected.evidence
   const strengths = detected.strengths
   const installed = installedNames()
-  const excluded = { installed: [], experimental: 0, unverified: 0, search: 0 }
-  for (const item of CATALOG) {
+  const pluginCatalog = CATALOG.filter(item => !item.kind || item.kind === 'plugin')
+  const resourceCatalog = CATALOG.filter(item => item.kind === 'app' || item.kind === 'list')
+  const excluded = { installed: [], experimental: 0, unverified: 0, search: 0, resources: resourceCatalog.length }
+  for (const item of pluginCatalog) {
     if (isInstalledItem(item, installed)) excluded.installed.push(item.name)
     if (item.risk === 'experimental') excluded.experimental += 1
     if (!item.verified || item.risk === 'unknown') excluded.unverified += 1
     if (!matchesQuery(item, opts.search)) excluded.search += 1
   }
-  const pool = CATALOG.filter(item =>
+  const pool = pluginCatalog.filter(item =>
     (opts.includeExperimental || item.risk !== 'experimental') &&
     (opts.includeUnverified || (item.verified && item.risk !== 'unknown')) &&
     (opts.includeInstalled || !isInstalledItem(item, installed)) &&
     matchesQuery(item, opts.search)
   )
+  const resources = resourceCatalog
+    .filter(item =>
+      (opts.includeExperimental || item.risk !== 'experimental') &&
+      (opts.includeUnverified || (item.verified && item.risk !== 'unknown')) &&
+      matchesQuery(item, opts.search)
+    )
+    .map(item => {
+      const matchedTags = (item.stacks || []).filter(tag => tag !== 'all' && tags.includes(tag))
+      const strongTags = matchedTags.filter(tag => strongStrength(tag, evidence) >= 1)
+      return {
+        item,
+        value: strongTags.length * 2 + matchedTags.length + Math.min(3, Math.log10(1 + (item.stars || 0)))
+      }
+    })
+    .sort((a, b) => b.value - a.value || (b.item.stars || 0) - (a.item.stars || 0) || a.item.id.localeCompare(b.item.id))
+    .slice(0, 6)
+    .map(({ item }) => ({
+      id: item.id,
+      name: item.name,
+      repo: item.repo,
+      why: reasonFor(item, language),
+      install: installFor(item, language),
+      kind: item.kind,
+      stars: item.stars || 0,
+      verified: Boolean(item.verified)
+    }))
   const count = Math.max(1, Math.min(opts.limit || DEFAULT_LIMIT, MAX_LIMIT))
   const grouped = memberGroups(scanRoot, count, pool, installed, opts)
   const ranked = grouped ? pickFromRanked(grouped.ranked, count, opts) : pickFromRanked(rankPool(pool, tags, deps, evidence, strengths, installed, opts), count, opts)
@@ -754,7 +922,7 @@ function recommend(root, limit, options) {
       tier: entry.tier
     }))
   })) : []
-  return { tags, deps, evidence, strengths, excluded, ranked, items: ranked.map(entry => entry.item), scanRoot, groups: groupViews }
+  return { tags, deps, evidence, strengths, excluded, ranked, items: ranked.map(entry => entry.item), resources, scanRoot, groups: groupViews }
 }
 
 function resolveLanguage(language) {
@@ -806,6 +974,9 @@ function excludedLine(excluded, language) {
   if (excluded.experimental) {
     parts.push(label(language, '实验性 ' + excluded.experimental + ' 个', excluded.experimental + ' experimental'))
   }
+  if (excluded.resources) {
+    parts.push(label(language, '相关项目 ' + excluded.resources + ' 个', excluded.resources + ' related projects'))
+  }
   return parts.length ? label(language, '筛选明细', 'Filter') + ': ' + parts.join(' · ') : ''
 }
 
@@ -818,6 +989,16 @@ function signalLine(entry, language) {
   if (entry.signals && entry.signals.length) bits.push(entry.signals.join(' '))
   if (entry.isInstalled) bits.push(label(language, '已安装', 'installed'))
   return bits.join(' · ') || label(language, '通用推荐', 'general')
+}
+
+function resourcesSection(resources, language) {
+  if (!resources || !resources.length) return ''
+  const lines = ['', '## ' + label(language, '相关项目', 'Related projects'), '']
+  for (const item of resources) {
+    const kind = item.kind === 'app' ? label(language, '应用', 'App') : label(language, '清单', 'List')
+    lines.push('- [' + escapeCell(item.name) + '](' + item.repo + ') · ' + kind + (item.stars ? ' · ★ ' + item.stars : '') + ' — ' + escapeCell(item.why) + ' · ' + escapeCell(item.install))
+  }
+  return lines.join('\n')
 }
 
 function renderMarkdown(tags, items, language, compact, deps, options) {
@@ -839,6 +1020,8 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
     })
     if (filterLine) lines.push('', filterLine)
     if (opts.cardPath) lines.push('', label(language, '分享卡片', 'Card') + ': ' + opts.cardPath)
+    const related = resourcesSection(opts.resources, language)
+    if (related) lines.push(related)
     lines.push('', 'Repo: ' + REPO_URL)
     return lines.join('\n')
   }
@@ -879,6 +1062,8 @@ function renderMarkdown(tags, items, language, compact, deps, options) {
   }
   if (filterLine) lines.push('', filterLine)
   if (opts.cardPath) lines.push('', label(language, '分享卡片', 'Card') + ': ' + opts.cardPath)
+  const related = resourcesSection(opts.resources, language)
+  if (related) lines.push(related)
   lines.push('', label(language, '不会自动安装。安装前请查看插件源码。', 'No automatic install. Review the source before adding a plugin.'), '', 'Generated by dsh-radar: ' + REPO_URL)
   return lines.join('\n')
 }
@@ -919,6 +1104,8 @@ function renderText(tags, items, language, deps, options) {
   const filterLine = excludedLine(opts.excluded, language)
   if (filterLine) lines.push(filterLine, '')
   if (opts.cardPath) lines.push(label(language, '分享卡片', 'Card') + ': ' + opts.cardPath, '')
+  const related = resourcesSection(opts.resources, language)
+  if (related) lines.push(related, '')
   lines.push(label(language, '不会自动安装。安装前请查看插件源码。', 'No automatic install. Review the source before adding a plugin.'), '', 'dsh-radar: ' + REPO_URL)
   return lines.join('\n')
 }
@@ -1005,6 +1192,7 @@ export function apply(ctx) {
         ranked: result.ranked,
         excluded: result.excluded,
         groups: result.groups,
+        resources: result.resources,
         projectDir: result.scanRoot !== root ? basename(result.scanRoot) : ''
       }
       const cardPath = writeCard(result.tags, result.items, language, opts.card, result.deps, opts.cardPath)
@@ -1048,6 +1236,7 @@ export function apply(ctx) {
         excluded: result.excluded,
         cardPath,
         groups: result.groups,
+        resources: result.resources,
         installCommands: recommendations.map(item => item.install),
         recommendations
       }
@@ -1058,6 +1247,7 @@ export function apply(ctx) {
         evidence: result.evidence,
         excluded: result.excluded,
         installCommands: report.installCommands,
+        resources: result.resources,
         markdown,
         text: renderText(result.tags, result.items, language, result.deps, renderOpts),
         json: JSON.stringify(report, null, 2),
@@ -1143,12 +1333,31 @@ export function apply(ctx) {
                 installed: { type: 'array', items: { type: 'string' } },
                 experimental: { type: 'number' },
                 unverified: { type: 'number' },
-                search: { type: 'number' }
+                search: { type: 'number' },
+                resources: { type: 'number' }
               },
-              required: ['installed', 'experimental', 'unverified', 'search'],
+              required: ['installed', 'experimental', 'unverified', 'search', 'resources'],
               additionalProperties: false
             },
             installCommands: { type: 'array', items: { type: 'string' } },
+            resources: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  name: { type: 'string' },
+                  repo: { type: 'string' },
+                  why: { type: 'string' },
+                  install: { type: 'string' },
+                  kind: { type: 'string' },
+                  stars: { type: 'number' },
+                  verified: { type: 'boolean' }
+                },
+                required: ['id', 'name', 'repo', 'why', 'install', 'kind', 'stars', 'verified'],
+                additionalProperties: false
+              }
+            },
             markdown: { type: 'string' },
             text: { type: 'string' },
             json: { type: 'string' },
@@ -1195,7 +1404,7 @@ export function apply(ctx) {
               }
             }
           },
-          required: ['stack', 'dependencies', 'evidence', 'excluded', 'installCommands', 'markdown', 'text', 'json', 'format', 'cardPath', 'language', 'recommendations'],
+          required: ['stack', 'dependencies', 'evidence', 'excluded', 'installCommands', 'resources', 'markdown', 'text', 'json', 'format', 'cardPath', 'language', 'recommendations'],
           additionalProperties: false
         },
         render(_args, value) {

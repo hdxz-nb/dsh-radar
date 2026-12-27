@@ -24,7 +24,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 
 ### 可视化面板（v0.5.0）
 
-输入框下方的扩展坞里会出现 **插件雷达 / Plugin Radar** 按钮。点开即可扫描当前会话的工作区，并以卡片形式查看每条推荐：理由、核验/风险/stars 标签、命中信号、安装命令一键复制、可展开的评分明细与核验日期；搜索支持中文别名（前端/数据库/容器等）、名称模糊匹配、280ms 防抖与 `/` 快捷键；底部可一键下载 SVG 卡片或复制全部安装命令。面板通过 Host 精确路由 `/api/dsh-radar/report` 与扫描引擎通信，复用同一套评分逻辑，但不会向聊天写入命令记录或 JSON，也不会自动安装任何插件；在 monorepo 中按可折叠的成员项目分组展示推荐。
+输入框下方的扩展坞里会出现 **插件雷达 / Plugin Radar** 按钮。点开即可扫描当前会话的工作区，并以卡片形式查看每条推荐：理由、核验/风险/stars 标签、命中信号、安装命令一键复制、可展开的评分明细与核验日期；搜索支持中文别名（前端/数据库/容器等）、名称模糊匹配、280ms 防抖与 `/` 快捷键；底部可一键下载 SVG 卡片或复制全部安装命令；面板底部另有可折叠的「相关项目」区块，展示非插件条目（桌面客户端、awesome 清单）且只给纯文本提示，不提供安装命令复制。面板通过 Host 精确路由 `/api/dsh-radar/report` 与扫描引擎通信，复用同一套评分逻辑，但不会向聊天写入命令记录或 JSON，也不会自动安装任何插件；在 monorepo 中按可折叠的成员项目分组展示推荐。
 
 ### 命令与工具
 
@@ -42,7 +42,7 @@ dsh plugin add github:hdxz-nb/dsh-radar
 - `search` — 按名称、仓库、理由、标签、中英文别名（如 前端、数据库、容器）或模糊名称过滤目录后再排序
 - `cardPath` — 自定义 SVG 卡片输出路径（自动创建父目录）
 - `explain` — 输出每条推荐的命中标签、依赖、文件信号与评分拆解
-- `format` — `markdown`、`json` 或 `text`；`json` 返回结构化报告，含 `version`、`query`、`stack`、`scanRoot`、`projectDir`、`evidence`、`excluded` 统计、`groups`（monorepo 成员分组）、`installCommands`、`cardPath` 与逐条 `scoreBreakdown`
+- `format` — `markdown`、`json` 或 `text`；`json` 返回结构化报告，含 `version`、`query`、`stack`、`scanRoot`、`projectDir`、`evidence`、`excluded` 统计、`groups`（monorepo 成员分组）、`resources`（非插件相关项目）、`installCommands`、`cardPath` 与逐条 `scoreBreakdown`
 
 命令形式支持参数：`/radar --lang zh --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`，也可以跟一个绝对工作区路径。命令默认输出易读的纯文本列表，需要表格时用 `--format markdown`，需要结构化数据时用 `--format json`；`--format ui` 保留为兼容的单行 JSON 输出，可视化面板不再使用命令通道。
 
@@ -64,17 +64,17 @@ SVG 卡片包含 `<title>` 和 `<desc>`，便于读屏软件识别。如果 Down
 
 ## 推荐目录
 
-推荐来自 [`catalog.json`](catalog.json)。每条记录都经过人工整理，标注来源、分类、技术栈、风险级别和安装命令。
+推荐来自 [`catalog.json`](catalog.json)。每条记录都经过人工整理，标注来源、分类、技术栈、风险级别和安装命令，并带 `kind: "plugin" | "app" | "list"`：仅 `plugin` 参与插件排名与安装命令；`app` / `list` 作为「相关项目」单独展示（最多 6 条，按技术栈匹配与 stars 排序），不会生成 `dsh plugin add` 命令。
 
 - 来源分为“GitHub API 已核验”和“dsh.so 收录”，已核验条目带 `verifiedAt`（最近一次 API 核验日期），后者评分更低；可运行 `node scripts/verify-catalog.mjs --online` 检查 stars 偏差、仓库归档与时效；
-- 已安装的插件默认自动跳过，可用 `includeInstalled` 显式包含；
+- 已安装的插件默认自动跳过，可用 `includeInstalled` 显式包含；检测会跟随当前活动 profile（`DSH_PROFILE_DIR` 或 `~/.dsh/active-profile.json` / `profile.json`，兜底扫描 `~/.dsh/profiles/*`），解析符号链接与 Windows junction，并读取 `cordis.patch.yml`、`*.cordis.patch.json`、`package.json` 的 dependencies / `dsh.profile.bundles` 以及 `node_modules`（含作用域包）；
 - 目录不含需要读取密钥却没有明确用途的插件；
 - 评分是确定性的，不调用模型，也不依赖外部市场接口；
 - CI 在每次推送时检查语法、回归测试与目录完整性，并每周用 GitHub API 复核 stars、归档状态与 `verifiedAt` 时效（支持 `--format json` 与 `--update`）。
 
 ## 贡献插件
 
-欢迎向 `catalog.json` 提交 PR。请提供：id、名称、仓库地址、技术栈标签、分类、一句推荐理由、来源标签、大致 stars、安装命令和风险说明。
+欢迎向 `catalog.json` 提交 PR。请提供：id、名称、仓库地址、`kind`（`plugin` / `app` / `list`）、技术栈标签、分类、一句推荐理由、来源标签、大致 stars、安装命令和风险说明。`plugin` 的安装命令需以 `dsh plugin add` 或「在 DSH 插件面板搜索」开头；`app` / `list` 不得使用 `dsh plugin add`。
 
 ## 项目状态
 

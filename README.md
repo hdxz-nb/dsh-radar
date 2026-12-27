@@ -22,7 +22,7 @@ Or download a release tarball and run `dsh plugin add ./dsh-radar-0.5.0.tgz`. Th
 
 ### Visual panel (v0.5.0)
 
-Click **Plugin Radar / 插件雷达** in the composer dock below the input box. The panel scans the current session workspace and shows one card per pick with the reason, verified/risk/stars badges, matched signals, a one-click copy install command, expandable score breakdown, search (Chinese aliases such as 前端/数据库/容器, fuzzy name match, 280 ms debounce, `/` shortcut), result count (1–10), language toggle, filter switches, downloadable SVG card and "Copy all commands". It talks to the Host over the exact `/api/dsh-radar/report` route and shares the same ranking engine, without posting command events or JSON into the chat; in a monorepo, picks are grouped by collapsible workspace member. Nothing is installed automatically.
+Click **Plugin Radar / 插件雷达** in the composer dock below the input box. The panel scans the current session workspace and shows one card per pick with the reason, verified/risk/stars badges, matched signals, a one-click copy install command, expandable score breakdown, search (Chinese aliases such as 前端/数据库/容器, fuzzy name match, 280 ms debounce, `/` shortcut), result count (1–10), language toggle, filter switches, downloadable SVG card and "Copy all commands". A collapsible **Related projects / 相关项目** section at the bottom lists non-plugin entries (desktop apps, awesome lists) with plain-text hints instead of install commands. It talks to the Host over the exact `/api/dsh-radar/report` route and shares the same ranking engine, without posting command events or JSON into the chat; in a monorepo, picks are grouped by collapsible workspace member. Nothing is installed automatically.
 
 ### Command and tool
 
@@ -44,7 +44,7 @@ Or let the agent call `radar_recommend`. Available options:
 - `search` — filter the catalog by name, repo, reason, tags, Chinese/English aliases (e.g. 前端, 数据库, 容器) or fuzzy name match before ranking
 - `cardPath` — write the SVG card to a custom path (parent directories are created)
 - `explain` — include matched tags, dependencies, file signals and score breakdown for each pick
-- `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `version`, `query`, `stack`, `scanRoot`, `projectDir`, `evidence`, `excluded` counts, `groups` (monorepo members), `installCommands`, `cardPath` and per-plugin `scoreBreakdown`
+- `format` — `markdown`, `json`, or `text`; `json` returns a structured report with `version`, `query`, `stack`, `scanRoot`, `projectDir`, `evidence`, `excluded` counts, `groups` (monorepo members), `resources` (non-plugin projects), `installCommands`, `cardPath` and per-plugin `scoreBreakdown`
 
 The command form accepts flags: `/radar --lang en --compact --no-card --explain --format json --search docker --card-path /tmp/card.svg --include-installed`, or an absolute workspace path. Command output defaults to readable plain text (`--format markdown` for the table, `--format json` for structured data; `--format ui` is retained as a compact single-line JSON format for compatibility, no longer used by the visual panel).
 
@@ -66,14 +66,14 @@ The SVG card includes a `<title>` and `<desc>` for screen readers. If the Downlo
 
 ## Catalog policy
 
-- Every entry in [`catalog.json`](catalog.json) is hand-curated with a source URL, a category, stack tags, and a risk note.
+- Every entry in [`catalog.json`](catalog.json) is hand-curated with a source URL, a category, stack tags, and a risk note. Each item carries `kind: "plugin" | "app" | "list"`: only `plugin` entries are ranked as installable recommendations; `app` and `list` entries appear separately as related projects (up to six, stack- and star-ranked), never as `dsh plugin add` install commands.
 - The `source` field says whether a repo was verified through the GitHub API or merely listed on dsh.so. Verified entries carry `verifiedAt` (last API check date); listed-but-unverified entries get a lower score. Run `node scripts/verify-catalog.mjs --online` to audit stars, archived repos and freshness, `--format json` for CI, or `--update` to refresh stars and dates. CI checks syntax, regressions and catalog integrity on every push; a weekly job audits the GitHub API.
-- Already installed plugins are excluded by default (read from the local profile patch), and can be opted back in with `includeInstalled`.
+- Already installed plugins are excluded by default and can be opted back in with `includeInstalled`. Detection follows the active profile (`DSH_PROFILE_DIR` or `~/.dsh/active-profile.json` / `profile.json`, falling back to `~/.dsh/profiles/*`), resolves symlinks and Windows junctions, and reads `cordis.patch.yml`, `*.cordis.patch.json`, `package.json` dependencies / `dsh.profile.bundles`, and `node_modules` (including scoped packages).
 - No network calls, no telemetry, no credential access, no automatic installation. Review a plugin's source before installing it.
 
 ## Contribute a plugin
 
-Open a PR against `catalog.json` with: id, name, repo URL, stack tags, category, a one-line Chinese or English reason, source label, approximate stars, install command, and risk note. Do not submit plugins that read credentials without an explicit, documented purpose.
+Open a PR against `catalog.json` with: id, name, repo URL, `kind` (`plugin`, `app`, or `list`), stack tags, category, a one-line Chinese or English reason, source label, approximate stars, install command, and risk note. `plugin` entries must use `dsh plugin add` or "在 DSH 插件面板搜索"; `app`/`list` entries must not use `dsh plugin add`. Do not submit plugins that read credentials without an explicit, documented purpose.
 
 ## Why this exists
 

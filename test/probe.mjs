@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { apply, inject } from '../index.js'
 
 // Deterministic installed-plugin fixture so tests behave identically in CI and locally
@@ -68,7 +69,7 @@ assert.match(compact.markdown, /^Stack:/)
 assert.doesNotMatch(compact.markdown, /\| # \|/)
 
 // frontend stack detection from fixture with nested src and real dependencies
-const fixture = new URL('./fixtures/frontend/', import.meta.url).pathname
+const fixture = fileURLToPath(new URL('./fixtures/frontend/', import.meta.url))
 const front = command.handler({ agent, rawInput: fixture, attachments: [], signal })
 assert.equal(front.kind, 'success')
 assert.match(front.text, /frontend/)
@@ -76,7 +77,7 @@ assert.match(front.text, /DeepSeek Design/)
 
 // dedupe from profile patch
 const previousProfile = process.env.DSH_PROFILE_DIR
-process.env.DSH_PROFILE_DIR = new URL('./fixtures/profile/', import.meta.url).pathname
+process.env.DSH_PROFILE_DIR = fileURLToPath(new URL('./fixtures/profile/', import.meta.url))
 const deduped = await tool.execute({ limit: 10, card: false }, { agent, signal })
 assert.doesNotMatch(deduped.markdown, /dsh-context/)
 if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR
@@ -93,8 +94,9 @@ assert.match(flaggedMd.text, /^栈:/)
 assert.match(flagged.text, /1\. .+ — /)
 
 // an existing file path must not override the workspace root
-const repoDir = new URL('../', import.meta.url).pathname
-const filePath = new URL('../package.json', import.meta.url).pathname
+const repoDir = fileURLToPath(new URL('../', import.meta.url))
+probeRoot = repoDir
+const filePath = fileURLToPath(new URL('../package.json', import.meta.url))
 const withDir = command.handler({ agent, rawInput: repoDir + ' --no-card', attachments: [], signal })
 const withFile = command.handler({ agent, rawInput: filePath + ' --no-card', attachments: [], signal })
 assert.equal(withDir.kind, 'success')
@@ -205,7 +207,7 @@ assert.ok(pkg.stack.includes('test'))
 assert.ok(rs.recommendations.slice(0, 3).some(x => ['Martty', 'DSH Bash Native', 'Olem'].includes(x.name)))
 assert.notEqual(rs.recommendations[0].name, py.recommendations[0].name)
 assert.notEqual(go.recommendations[0].name, py.recommendations[0].name)
-probeRoot = process.cwd()
+probeRoot = repoDir
 
 // explainability: tag evidence, match signals, verifiedAt, filter summary
 probeRoot = pyRoot
@@ -242,7 +244,7 @@ const cmdCompact = command.handler({ agent, rawInput: '--lang zh --compact --no-
 assert.equal(cmdCompact.kind, 'success')
 assert.ok(cmdCompact.text.split('\n').length < cmdExplain.text.split('\n').length)
 assert.match(cmdCompact.text, /^1\. /m)
-const repoDir2 = new URL('../', import.meta.url).pathname
+const repoDir2 = fileURLToPath(new URL('../', import.meta.url))
 const pathText = command.handler({ agent, rawInput: repoDir2 + ' --format text --no-card', attachments: [], signal })
 assert.equal(pathText.kind, 'success')
 assert.match(pathText.text, /^Stack:/)
@@ -324,10 +326,18 @@ assert.match(custom.text, /分享卡片|Card:/)
 probeRoot = stackRoot({ 'requirements.txt': 'fastapi\n' })
 const outside = join(mkdtempSync(join(tmpdir(), 'dsh-outside-')), 'package.json')
 writeFileSync(outside, JSON.stringify({ dependencies: { react: '^18.0.0' } }))
-symlinkSync(outside, join(probeRoot, 'package.json'))
-const guarded = await tool.execute({ limit: 5, card: false }, { agent, signal })
-assert.equal(guarded.dependencies.includes('react'), false)
-assert.deepEqual(guarded.dependencies, ['fastapi'])
+  let symlinked = true
+  try {
+    symlinkSync(outside, join(probeRoot, 'package.json'))
+  } catch (err) {
+    if (process.platform !== 'win32' || err.code !== 'EPERM') throw err
+    symlinked = false
+  }
+  if (symlinked) {
+    const guarded = await tool.execute({ limit: 5, card: false }, { agent, signal })
+    assert.equal(guarded.dependencies.includes('react'), false)
+    assert.deepEqual(guarded.dependencies, ['fastapi'])
+  }
 probeRoot = stackRoot({ 'package.json': '{ invalid json', 'go.mod': 'require (\n  github.com/gin-gonic/gin v1.9.0\n)\n', 'Cargo.toml': '[dependencies]\nserde = "1"\n' })
 const malformed = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.ok(malformed.stack.includes('go') && malformed.stack.includes('rust'))
@@ -459,6 +469,78 @@ probeRoot = deepRoot
 const deep = await tool.execute({ limit: 5, card: false }, { agent, signal })
 assert.ok(deep.stack.includes('python') && deep.dependencies.includes('fastapi'))
 assert.equal(JSON.parse(deep.json).projectDir, 'api')
+
+// v0.5.1 #1: catalog kind separation — non-plugin entries become resources, never install commands
+probeRoot = pyRoot
+const pluginNames = new Set(catalog.filter(x => !x.kind || x.kind === 'plugin').map(x => x.name))
+const resourceKinds = new Map(catalog.filter(x => x.kind === 'app' || x.kind === 'list').map(x => [x.name, x.kind]))
+assert.ok(resourceKinds.size > 0)
+assert.ok(catalog.every(x => ['plugin', 'app', 'list'].includes(x.kind)))
+assert.ok(catalog.filter(x => x.kind !== 'plugin').every(x => !/dsh plugin add/.test(x.install) && !/dsh plugin add/.test(x.installEn || '')))
+const kinded = await tool.execute({ limit: 5, language: 'zh', card: false }, { agent, signal })
+assert.ok(kinded.recommendations.every(x => pluginNames.has(x.name)))
+assert.ok(Array.isArray(kinded.resources) && kinded.resources.length > 0 && kinded.resources.length <= 6)
+assert.ok(kinded.resources.every(x => resourceKinds.get(x.name) === x.kind && !/dsh plugin add/.test(x.install)))
+assert.match(kinded.markdown, /## 相关项目/)
+assert.match(kinded.text, /相关项目/)
+assert.equal(JSON.parse(kinded.json).excluded.resources, resourceKinds.size)
+assert.deepEqual(JSON.parse(kinded.json).resources, kinded.resources)
+assert.ok(kinded.installCommands.every(cmd => cmd.startsWith('dsh plugin add ') || cmd.includes('在 DSH 插件面板搜索')))
+const resourceSearch = await tool.execute({ limit: 5, search: 'Awesome', card: false }, { agent, signal })
+assert.ok(resourceSearch.resources.some(x => x.kind === 'list'))
+assert.match(clientSource, /dsh-radar-resources/)
+
+// v0.5.1 #2: installed detection across patch JSON, package.json bundles and node_modules
+const richProfile = mkdtempSync(join(tmpdir(), 'dsh-rich-profile-'))
+writeFileSync(join(richProfile, 'cordis.patch.yml'), '- insert:\n    - id: dsh-context\n      name: dsh-context\n')
+writeFileSync(join(richProfile, 'extra.cordis.patch.json'), JSON.stringify([{ id: 'dsh-docker' }]))
+writeFileSync(join(richProfile, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: ['dsh-python-env'] } } }))
+mkdirSync(join(richProfile, 'node_modules', '@scope', 'dsh-git-panel'), { recursive: true })
+mkdirSync(join(richProfile, 'node_modules', 'dsh-sql'), { recursive: true })
+writeFileSync(join(richProfile, 'node_modules', '@scope', 'dsh-git-panel', 'package.json'), '{"name":"@scope/dsh-git-panel"}')
+writeFileSync(join(richProfile, 'node_modules', 'dsh-sql', 'package.json'), '{"name":"dsh-sql"}')
+process.env.DSH_PROFILE_DIR = richProfile
+const rich = await tool.execute({ limit: 10, card: false }, { agent, signal })
+for (const name of ['DSH Context', 'DSH Docker Panel', 'DSH Python Env', 'DSH Git Panel', 'DSH SQL']) {
+  assert.ok(rich.excluded.installed.includes(name), 'missing installed exclusion: ' + name)
+  assert.ok(!rich.recommendations.some(x => x.name === name), 'installed plugin recommended: ' + name)
+}
+const linkedProfile = join(tmpdir(), 'dsh-linked-profile-' + Date.now())
+let linked = false
+try {
+  symlinkSync(richProfile, linkedProfile, process.platform === 'win32' ? 'junction' : 'dir')
+  linked = true
+} catch {
+  linked = false
+}
+if (linked) {
+  process.env.DSH_PROFILE_DIR = linkedProfile
+  const viaLink = await tool.execute({ limit: 10, card: false }, { agent, signal })
+  assert.deepEqual(viaLink.excluded.installed, rich.excluded.installed)
+}
+if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR
+else process.env.DSH_PROFILE_DIR = previousProfile
+
+// active profile marker and fallback profile scan (no DSH_PROFILE_DIR)
+const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+const prevHome = process.env[homeKey]
+const markerHome = mkdtempSync(join(tmpdir(), 'dsh-marker-home-'))
+mkdirSync(join(markerHome, '.dsh', 'profiles', 'desktop'), { recursive: true })
+writeFileSync(join(markerHome, '.dsh', 'active-profile.json'), JSON.stringify({ profile: 'desktop' }))
+writeFileSync(join(markerHome, '.dsh', 'profiles', 'desktop', 'cordis.patch.yml'), '- id: dsh-docker\n  name: dsh-docker\n')
+delete process.env.DSH_PROFILE_DIR
+process.env[homeKey] = markerHome
+const viaMarker = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(viaMarker.excluded.installed.includes('DSH Docker Panel'))
+const fallbackHome = mkdtempSync(join(tmpdir(), 'dsh-fallback-home-'))
+mkdirSync(join(fallbackHome, '.dsh', 'profiles', 'desktop'), { recursive: true })
+writeFileSync(join(fallbackHome, '.dsh', 'profiles', 'desktop', 'package.json'), JSON.stringify({ dependencies: { 'dsh-context': '0.100.1' } }))
+process.env[homeKey] = fallbackHome
+const viaFallback = await tool.execute({ limit: 5, card: false }, { agent, signal })
+assert.ok(viaFallback.excluded.installed.includes('DSH Context'))
+if (prevHome === undefined) delete process.env[homeKey]
+else process.env[homeKey] = prevHome
+process.env.DSH_PROFILE_DIR = profileFixture
 
 ctx.effect(() => () => {}).dispose()
 assert.equal(disposed, true)

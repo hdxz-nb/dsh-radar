@@ -63,7 +63,12 @@ window.__ModuleLoader__.load({
       '.dsh-radar-detail-row{overflow-wrap:anywhere;}',
       '.dsh-radar-group-toggle{margin-left:auto;height:22px;padding:0 7px;border-radius:5px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:transparent;color:var(--dsw-alias-label-secondary,#666);font-size:10.5px;cursor:pointer;}',
       '.dsh-radar-group-toggle:hover{background:var(--dsw-alias-button-ghost-active-fill,rgba(128,128,128,.12));}',
-      '.dsh-radar-foot-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}'
+      '.dsh-radar-foot-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}',
+      '.dsh-radar-resources{margin-top:12px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));}',
+      '.dsh-radar-resources-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
+      '.dsh-radar-resources-title{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary,#222);}',
+      '.dsh-radar-resources-hint{color:var(--dsw-alias-label-caption,#888);font-size:10.5px;}',
+      '.dsh-radar-resource-note{margin-top:6px;color:var(--dsw-alias-label-secondary,#666);font-size:10.5px;line-height:1.5;}'
     ].join('');
 
     const TEXT = {
@@ -80,6 +85,7 @@ window.__ModuleLoader__.load({
         copyAll: '复制全部命令', download: '下载 SVG', downloaded: 'SVG 已下载',
         alias: '别名匹配', score: '评分', verifiedAt: '核验于', breakdown: '明细',
         excludedExp: '实验性', excludedUnverified: '未核验/风险未知', excludedSearch: '搜索不匹配', excludedInstalled: '已安装',
+        resources: '相关项目', resourcesHint: '以下不是 DSH 插件，仅供参考', kindApp: '应用', kindList: '清单',
         breakdownLabels: { base: '基础', evidenceBonus: '证据', popularity: '热度', verifiedBonus: '核验', riskPenalty: '风险', installedPenalty: '已安装' }
       },
       en: {
@@ -95,6 +101,7 @@ window.__ModuleLoader__.load({
         copyAll: 'Copy all commands', download: 'Download SVG', downloaded: 'SVG downloaded',
         alias: 'Alias match', score: 'Score', verifiedAt: 'Verified', breakdown: 'Breakdown',
         excludedExp: 'Experimental', excludedUnverified: 'Unverified / unknown risk', excludedSearch: 'Search mismatch', excludedInstalled: 'Installed',
+        resources: 'Related projects', resourcesHint: 'Not DSH plugins — listed for reference', kindApp: 'App', kindList: 'List',
         breakdownLabels: { base: 'Base', evidenceBonus: 'Evidence', popularity: 'Popularity', verifiedBonus: 'Verified', riskPenalty: 'Risk', installedPenalty: 'Installed' }
       }
     };
@@ -193,6 +200,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('');
       const [copied, setCopied] = useState('');
       const [showExcluded, setShowExcluded] = useState(false);
+      const [showResources, setShowResources] = useState(false);
       const [details, setDetails] = useState({});
       const [collapsed, setCollapsed] = useState({});
       const [notice, setNotice] = useState('');
@@ -422,7 +430,28 @@ window.__ModuleLoader__.load({
                 collapsed[group.dir]
                   ? h('span', { className: 'dsh-radar-chip' }, (group.recommendations || []).length + ' ' + tr(l, 'button'))
                   : renderItems(group.recommendations, 'g' + gi + '-')
-              )) : renderItems(report.recommendations, 'i')
+              )) : renderItems(report.recommendations, 'i'),
+              Array.isArray(report.resources) && report.resources.length ? h('div', { className: 'dsh-radar-resources' },
+                h('div', { className: 'dsh-radar-resources-head' },
+                  h('span', { className: 'dsh-radar-resources-title' }, tr(l, 'resources') + ' (' + report.resources.length + ')'),
+                  h('button', {
+                    type: 'button', className: 'dsh-radar-ghost', 'aria-expanded': showResources ? 'true' : 'false',
+                    onClick: () => setShowResources(v => !v)
+                  }, showResources ? tr(l, 'collapse') : tr(l, 'expand')),
+                  h('span', { className: 'dsh-radar-resources-hint' }, tr(l, 'resourcesHint'))
+                ),
+                showResources ? report.resources.map((item, index) => h('div', { key: 'r' + index, className: 'dsh-radar-item' },
+                  h('div', { className: 'dsh-radar-item-head' },
+                    h('a', { className: 'dsh-radar-name', href: item.repo, target: '_blank', rel: 'noopener noreferrer' }, item.name),
+                    h('span', { className: 'dsh-radar-badges' },
+                      h('span', { className: 'dsh-radar-badge' }, tr(l, item.kind === 'app' ? 'kindApp' : 'kindList')),
+                      item.stars ? h('span', { className: 'dsh-radar-badge' }, '★ ' + fmtStars(item.stars)) : null
+                    )
+                  ),
+                  item.why ? h('div', { className: 'dsh-radar-why' }, item.why) : null,
+                  item.install ? h('div', { className: 'dsh-radar-resource-note' }, item.install) : null
+                )) : null
+              ) : null
             ) : null
           ),
           h('div', { className: 'dsh-radar-foot' },
