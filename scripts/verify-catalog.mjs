@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Offline schema/freshness validation, with optional --online GitHub API verification.
-// Usage: node scripts/verify-catalog.mjs [--online] [--update] [--max-age-days 180] [--strict-stale] [--format json]
+// Usage: node scripts/verify-catalog.mjs [--online] [--update] [--max-age-days 180] [--strict-stale] [--strict-manifest] [--format json]
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -9,6 +9,7 @@ const args = process.argv.slice(2)
 const online = args.includes('--online')
 const update = args.includes('--update')
 const strictStale = args.includes('--strict-stale')
+const strictManifest = args.includes('--strict-manifest')
 const jsonOutput = args.includes('--format') && args[args.indexOf('--format') + 1] === 'json'
 const ageIndex = args.indexOf('--max-age-days')
 const maxAgeDays = ageIndex >= 0 ? Number(args[ageIndex + 1]) : 180
@@ -17,6 +18,7 @@ const rawText = readFileSync(path, 'utf8')
 const catalog = JSON.parse(rawText)
 const errors = []
 const warnings = []
+const fatalWarnings = []
 const required = ['id', 'kind', 'name', 'repo', 'stacks', 'category', 'why', 'whyEn', 'source', 'sourceEn', 'stars', 'install', 'risk', 'verified']
 const kinds = new Set(['plugin', 'app', 'list'])
 const pluginPrefixes = ['dsh plugin add ', '在 DSH 插件面板搜索 ']
@@ -65,7 +67,11 @@ for (const [index, item] of catalog.entries()) {
       errors.push(`${tag}: verified entry needs verifiedAt (YYYY-MM-DD)`)
     } else {
       const age = (Date.parse(today) - Date.parse(item.verifiedAt)) / 86400000
-      if (age > maxAgeDays) warnings.push(`${tag}: verifiedAt ${item.verifiedAt} is ${Math.round(age)}d old (> ${maxAgeDays}d)`)
+      if (age > maxAgeDays) {
+        const message = `${tag}: verifiedAt ${item.verifiedAt} is ${Math.round(age)}d old (> ${maxAgeDays}d)`
+        warnings.push(message)
+        fatalWarnings.push(message)
+      }
     }
   }
   if ((item.source || '').includes('已核验') && !item.verified) warnings.push(`${tag}: source says verified but verified=false`)
@@ -99,7 +105,11 @@ if (online) {
       }
       const data = await response.json()
       checked++
-      if (data.archived || data.disabled) warnings.push(`${item.id}: repo archived/disabled on GitHub`)
+      if (data.archived || data.disabled) {
+        const message = `${item.id}: repo archived/disabled on GitHub`
+        warnings.push(message)
+        fatalWarnings.push(message)
+      }
       if (typeof data.stargazers_count === 'number' && Math.abs(data.stargazers_count - item.stars) > Math.max(20, item.stars * 0.2)) {
         warnings.push(`${item.id}: stars ${item.stars} vs GitHub ${data.stargazers_count}`)
       }
@@ -132,7 +142,7 @@ if (online) {
       if (found) manifestFound++
       else {
         manifestMissing++
-        warnings.push(`${item.id}: no DSH bundle manifest found (cordis.patch.yml or package.json dsh.bundle.patch/dsh.client): ${slug}`)
+        warnings.push(`${item.id}: no root DSH bundle manifest found (advisory for --strict-stale; use --strict-manifest to enforce): ${slug}`)
       }
     } catch (error) {
       warnings.push(`${item.id}: DSH bundle manifest probe error ${error.message}`)
@@ -169,4 +179,4 @@ if (jsonOutput) {
   for (const warning of warnings) console.log('WARN ' + warning)
   for (const error of errors) console.error('ERROR ' + error)
 }
-if (errors.length || (strictStale && warnings.length)) process.exit(1)
+if (errors.length || (strictStale && fatalWarnings.length) || (strictManifest && warnings.length)) process.exit(1)
