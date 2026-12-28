@@ -27,4 +27,8 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           [ "$tag" = "v0.0.0" ] && tag="v$(node -p "require('./package.json').version")"
-          gh release create "$tag" dsh-radar-*.tgz --generate-notes --title "dsh-radar $tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dsh-radar-*.tgz --clobber
+          else
+            gh release create "$tag" dsh-radar-*.tgz --generate-notes --title "dsh-radar $tag"
+          fi
