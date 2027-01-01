@@ -11,7 +11,7 @@
     "package": "bash scripts/package.sh"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.3",
+    "dsh": "^0.3.0-rc.3 || ^0.4.0-rc.2",
     "node": ">=22"
   },
   "exports": {
